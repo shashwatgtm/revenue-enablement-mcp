@@ -13,6 +13,7 @@ const price_comparison_ts_1 = require("./price-comparison.js");
 const verticals_ts_1 = require("./verticals.js");
 const software_policy_ts_1 = require("./software-policy.js");
 const roi_scope_ts_1 = require("./roi-scope.js");
+const roi_workbench_mcp_ts_1 = require("./roi-workbench-mcp.js");
 const build_profile_ts_1 = require("./build-profile.js");
 const reserve_tools_ts_1 = require("./reserve-tools.js");
 const widget_layer_ts_1 = require("./widget-layer.js");
@@ -3669,6 +3670,11 @@ function createServer() {
         }
         const { name } = request.params;
         const args = safeArgs;
+        if (name === 'roi_business_case_builder') {
+            const workbench = (0, roi_workbench_mcp_ts_1.mcpWorkbench)(typed);
+            if (workbench)
+                return { content: [{ type: 'text', text: (0, roi_workbench_mcp_ts_1.workbenchText)(workbench) }] };
+        }
         const advice = (0, software_policy_ts_1.softwareAdvice)(typed);
         if (advice)
             return { content: [{ type: 'text', text: advice }] };

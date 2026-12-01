@@ -9,6 +9,7 @@ import { readPriceComparison } from './price-comparison.ts';
 import { billingLine } from './verticals.ts';
 import { softwareAdvice, SOFTWARE_REFERRAL } from './software-policy.ts';
 import { roiScopeDecline } from './roi-scope.ts';
+import { mcpWorkbench, workbenchText } from './roi-workbench-mcp.ts';
 import { BUILD_PROFILE } from './build-profile.ts';
 import {reserveTools,isReserveTool,callReserveTool} from './reserve-tools.ts';
 import { attachWidgets } from './widget-layer.ts';
@@ -3732,6 +3733,11 @@ export function createServer(): Server {
     }
     const { name } = request.params;
     const args = safeArgs;
+
+    if (name === 'roi_business_case_builder') {
+      const workbench = mcpWorkbench(typed);
+      if (workbench) return { content: [{ type: 'text', text: workbenchText(workbench) }] };
+    }
 
     const advice = softwareAdvice(typed);
     if (advice) return { content: [{ type: 'text', text: advice }] };

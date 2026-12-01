@@ -164,6 +164,29 @@ test('negotiation leaves a withdrawn rival quote missing even without a date', a
   assert.doesNotMatch(text, /On the quote you shared|Price gap from your own numbers/);
 });
 
+test('negotiation binds a team’s withdrawal to the priced quote it refers to', async () => {
+  // The commercial team withdrew the only EUR 16,200 quote. The wording
+  // names the actor and refers to the quote with "it", so no price remains.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The rival quoted EUR 16,200 for the migration. Their commercial team withdrew it.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+});
+
+test('negotiation keeps a quote when the team denies withdrawing it', async () => {
+  // The approval team explicitly says the GBP 16,200 quote has not been
+  // withdrawn. The negated withdrawal removes no amount from consideration.
+  const quote = 'The rival quoted GBP 16,200 for the new term';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `${quote}. Their approvals lead has not withdrawn the quote.`,
+  });
+  assert.ok(section(text, '### Questions to Ask:').includes(`On the quote you shared ('${quote}')`));
+  assert.doesNotMatch(text, /MISSING: competitor price/);
+});
+
 test('negotiation leaves a dated rival quote missing when currency and price are otherwise clear', async () => {
   // Last quarter's EUR 21,000 amount has no current confirmation or replacement.
   // The quoted annual basis does not make the amount current.
@@ -173,6 +196,20 @@ test('negotiation leaves a dated rival quote missing when currency and price are
   });
   assert.match(text, /MISSING: competitor price/);
   assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+});
+
+test('negotiation treats an absolute issue date in the prior calendar year as historical', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-21T12:00:00Z') });
+  // Both date forms describe the same offer from 2025. At the frozen 2026
+  // clock, there is no confirmation that this GBP 11,200 price still applies.
+  for (const issueDate of ['2025-03-04', '4 March 2025']) {
+    const text = await answer('pricing_negotiation_guide', {
+      scenario: 'competitor_pricing', your_solution: product,
+      buyer_leverage: `The rival quoted GBP 11,200 on ${issueDate}.`,
+    });
+    assert.match(text, /MISSING: competitor price/);
+    assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+  }
 });
 
 test('negotiation uses a replacement quote when the earlier quote was withdrawn', async () => {

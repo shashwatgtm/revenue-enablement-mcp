@@ -17,8 +17,10 @@ const NON_DEAL_REFERENCE = /^(?:that|this|it|(?:that|this|the) (?:amount|price|q
 const ILLUSTRATIVE_REFERENCE = /\b(?:(?:just |only )?(?:an? (?:illustration|example|sample)|illustrative|hypothetical|indicative only))\b/i;
 const STALE_QUOTE = /\b(?:expired|lapsed|withdrawn|withdrew|rescinded|retracted|revoked|superseded|(?:quote|offer|price) (?:was |has been )?replaced|no longer (?:valid|current|available|honou?red)|out of date)\b/i;
 const HISTORICAL_QUOTE = /\b(?:last (?:week|month|quarter|year)|\d+ (?:days?|weeks?|months?|quarters?|years?) ago|(?:old|prior|previous|historical) (?:rival |competitor )?(?:quote|price|offer))\b/i;
+const QUOTE_ISSUE_YEAR = /\b(?:quoted|issued|dated|sent|received|quote|offer|price|rate)\b[^;\n]{0,100}?\b(?:in|on|from)\s+(?:(?:\d{1,2}\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{1,2},?)?\s+)?((?:19|20)\d{2})\b/i;
 const RECONFIRMED_QUOTE = /\b(?:(?:still|remains?) (?:valid|current|in effect|open)|(?:reconfirmed|extended|renewed) (?:it|the (?:quote|offer|price))|valid (?:until|through) \d{4}-\d{2}-\d{2})\b/i;
-const QUOTE_FOLLOW_UP = /^(?:(?:but|however|since then)\b[,]?\s*)?(?:it\b|(?:(?:the|this|that|same|their) (?:quote|offer|price|amount|rate))\b|(?:they|the (?:rival|competitor|incumbent|vendor|supplier))\s+(?:have\s+|has\s+|since\s+)*(?:withdrew|withdrawn|rescinded|retracted|revoked|superseded|replaced|reconfirmed|extended|renewed)\b)/i;
+const QUOTE_FOLLOW_UP = /^(?:(?:but|however|since then)\b[,]?\s*)?(?:it|(?:the|this|that|same|their) (?:quote|offer|price|amount|rate))\b/i;
+const QUOTE_ACTION = /\b(?:withdrew|withdrawn|rescinded|retracted|revoked|superseded|replaced|reconfirmed|extended|renewed)\s+(?:it|(?:the|this|that|their|its) (?:quote|offer|price|amount|rate))\b/i;
 
 function quoteNotes(text: string): string[] {
   return splitTopLevel(text, /[;\n]/).flatMap(sentences);
@@ -30,16 +32,23 @@ function staleQuote(evidence: string[]): boolean {
     const deadline = text.match(/\b(?:valid (?:until|through)|expires on) (\d{4}-\d{2}-\d{2})\b/i)?.[1];
     return Boolean(deadline && deadline < today) || readSignal(text, STALE_QUOTE).matched.length > 0;
   };
+  const isHistorical = (text: string) => {
+    const issueYear = text.match(QUOTE_ISSUE_YEAR)?.[1];
+    return HISTORICAL_QUOTE.test(text) || Boolean(issueYear && issueYear < today.slice(0, 4));
+  };
   return evidence.some(isExpired)
-    || (evidence.some(text => HISTORICAL_QUOTE.test(text))
+    || (evidence.some(isHistorical)
       && !evidence.some(text => readSignal(text, RECONFIRMED_QUOTE).state === 'affirmed'));
 }
 
 export function rivalQuoteFromLeverage(value: unknown): string {
   if (typeof value !== 'string') return '';
-  // A denial elsewhere in the notes makes an otherwise priced quote ambiguous.
-  if (readSignal(value, QUOTE).state !== 'affirmed') return '';
   const notes = quoteNotes(value);
+  // A denial of the quote's existence is different from a denial that it was
+  // withdrawn. Leave status follow-ups to the status reader below.
+  const claims = notes.filter(text => QUOTE_PRICE.test(text)
+    || !(QUOTE_ACTION.test(text) || (QUOTE_FOLLOW_UP.test(text) && STALE_QUOTE.test(text))));
+  if (readSignal(claims.join('; '), QUOTE).state !== 'affirmed') return '';
   if (notes.some(text => NON_DEAL_REFERENCE.test(text) && (NON_DEAL_PRICE.test(text) || ILLUSTRATIVE_REFERENCE.test(text)))) return '';
   const quotes: string[] = [];
   // A status-only note refers to the nearest preceding quote. A later priced
@@ -47,7 +56,7 @@ export function rivalQuoteFromLeverage(value: unknown): string {
   let followUps: string[] = [];
   for (const note of notes.reverse()) {
     if (!QUOTE_PRICE.test(note)) {
-      if (QUOTE_FOLLOW_UP.test(note)) followUps.push(note);
+      if (QUOTE_FOLLOW_UP.test(note) || QUOTE_ACTION.test(note)) followUps.push(note);
       continue;
     }
     if (!note.includes('?') && !uncertainty.test(note) && !NON_DEAL_PRICE.test(note)

@@ -120,7 +120,7 @@ test("P05-REV-01: price 0.555, productivity, revenue 2,000,000: Net Annual Benef
 
 test("N1: Year 1 Total Investment is the printed Solution Cost plus the printed Implementation (productivity, revenue 10,000,000)", async () => {
   for (const [price, cost, total] of [[1, 0.15, "$1.15"], [4, 0.60, "$4.60"], [6, 0.90, "$6.90"], [6.66, 1, "$7.66"], [7, 1, "$8"]]) {
-    const t = await call("roi_business_case_builder", { your_solution: "Helix ABM Platform", primary_value_driver: "productivity", annual_revenue: 10000000, solution_price: price, annual_value_estimate: 100000, known_metrics: `Implementation cost: USD ${cost}` });
+    const t = await call("roi_business_case_builder", { your_solution: "Helix ABM Platform", primary_value_driver: "productivity", annual_revenue: 10000000, solution_price: price, annual_value_estimate: 100000, known_metrics: `The signed quote lists an implementation cost of USD ${cost}` });
     assert.equal(tableRow(t, "Total Investment")[2], total, "price " + price);
     assert.deepEqual(roiProblems("price " + price, t, "productivity"), []);
   }

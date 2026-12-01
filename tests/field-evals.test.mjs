@@ -39,10 +39,11 @@ after(() => {
   verifyOffline();
 });
 
-test('listed names, descriptions and schemas match the baseline and the live deal coach', async () => {
+test('the approved ROI wording and restored deal currency preserve the remaining base contract', async () => {
   const {tools} = await rpc('tools/list');
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.deepEqual(contractDigests(restoreReviewedRoiDescription(tools)), snapshot.tools, snapshot.base);
+  const withoutCurrencyUpdate = ({ deal_strategy_coach, ...otherTools }) => otherTools;
+  assert.deepEqual(withoutCurrencyUpdate(contractDigests(restoreReviewedRoiDescription(tools))), withoutCurrencyUpdate(snapshot.tools), snapshot.base);
   assert.deepEqual([...samples.keys()].sort(), tools.map(tool => tool.name).sort());
 });
 

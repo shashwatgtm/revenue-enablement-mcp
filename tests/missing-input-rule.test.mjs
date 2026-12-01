@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, before, mock, test } from 'node:test';
 import handle from '../netlify/functions/mcp.mjs';
+import { restoreReviewedRoiDescription } from './helpers/field-evals.mjs';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const cases = read('./fixtures/missing-input-cases.json');
@@ -33,23 +34,21 @@ before(() => mock.timers.enable({ apis: ['Date'], now }));
 after(() => mock.timers.reset());
 
 const baseline = read('./fixtures/missing-input-baseline.json');
-test('only the ROI known metrics description differs from the live definitions', async () => {
+test('only the approved ROI description differs from the live definitions', async () => {
   const { tools } = await rpc('tools/list');
   const expected = live.result.tools.map(tool => tool.name).sort();
   assert.deepEqual(tools.map(tool => tool.name).sort(), expected);
   assert.deepEqual(cases.map(testCase => testCase.tool).sort(), expected);
-  const roi = tools.find(tool => tool.name === 'roi_business_case_builder');
-  const liveRoi = live.result.tools.find(tool => tool.name === roi.name);
-  assert.match(roi.inputSchema.properties.known_metrics.description, /implementation cost in USD from the current signed or approved quote/);
-  roi.inputSchema.properties.known_metrics.description = liveRoi.inputSchema.properties.known_metrics.description;
-  assert.equal(digest(definitions(tools)), baseline.definitions);
+  assert.deepEqual(definitions(restoreReviewedRoiDescription(tools)), definitions(live.result.tools));
   const initialize = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'regression', version: '1' } });
   assert.deepEqual(initialize.serverInfo, baseline.serverInfo);
 });
 
 for (const { tool, args, field, label, blank } of cases) {
   test(tool + ' preserves the bytes of a complete call', async () => {
-    const result = await call(tool, args);
+    // The saved deal answer used dollars. Supply that currency on the new live-compatible contract.
+    const complete = tool === 'deal_strategy_coach' ? { ...args, currency: 'USD' } : args;
+    const result = await call(tool, complete);
     assert.equal(result.isError, undefined, answer(result));
     assert.equal(digest(result), baseline.answers[tool], answer(result));
   });
@@ -105,6 +104,10 @@ test('only an attributed implementation amount goes into first-year investment',
   const quoted = answer(await call('roi_business_case_builder', { ...args, known_metrics: quote }));
   assert.match(quoted, /\| \*\*Implementation\*\* \| \$2,000 \|/);
   assert.match(quoted, /\| \*\*Total Investment\*\* \| \$38,000 \|/);
+  const confirmed = answer(await call('roi_business_case_builder', {
+    ...args, known_metrics: 'The current approved quote lists a one-time implementation cost of USD 2,000. Cycle time improved last year.',
+  }));
+  assert.equal(confirmed.match(/^\| \*\*Total Investment\*\* .*$/m)?.[0], quoted.match(/^\| \*\*Total Investment\*\* .*$/m)?.[0]);
   for (const known_metrics of [
     'Implementation cost: USD 2,000\nThis is a planning placeholder. Finance has no agreed quote.',
     quote + ' This is a planning placeholder. Finance has no agreed quote.',
@@ -112,10 +115,14 @@ test('only an attributed implementation amount goes into first-year investment',
     'The signed quote lists an implementation cost of USD 2,000 per month.',
     'This is not a signed quote for an implementation cost of USD 2,000.',
     'We saw the signed quote in a meeting about a projected implementation cost of USD 2,000.',
+    'Last year’s signed quote lists a one-time implementation cost of USD 2,000.',
+    'The one-time implementation cost is USD 2,000 per the approved quote from last quarter.',
+    quote + ' The quote has been superseded.',
+    quote + " This is last year's order form.",
   ]) {
     const text = answer(await call('roi_business_case_builder', { ...args, known_metrics }));
-    assert.match(text, /^MISSING: implementation cost$/m);
-    assert.match(text, /\| \*\*Total Investment\*\* \| MISSING \|/);
+    assert.match(text, /^MISSING: implementation cost$/m, known_metrics);
+    assert.match(text, /\| \*\*Total Investment\*\* \| MISSING \|/, known_metrics);
     assert.doesNotMatch(text, /\$38,000|\$39,000/);
   }
 });

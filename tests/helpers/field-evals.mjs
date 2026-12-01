@@ -9,6 +9,8 @@ export function fixture(filename) {
   return JSON.parse(readFileSync(new URL('../fixtures/' + filename, import.meta.url), 'utf8'));
 }
 
+export const reviewedRoiKnownMetricsDescription = "List prospect metrics or quoted results as reference points. For the first-year investment, also include the one-time implementation cost in USD from the current signed or approved quote. Keep its amount and quote status together. The buyer's value comes from current annual cost and expected improvement percent, or annual value estimate. Format is text.";
+
 export function restoreReviewedRoiDescription(tools) {
   const live = JSON.parse(readFileSync(new URL('../../docs/live-tools-list-20261201.json', import.meta.url), 'utf8'));
   const field = 'known_metrics';
@@ -16,7 +18,7 @@ export function restoreReviewedRoiDescription(tools) {
   const reviewed = live.result.tools.find(tool => tool.name === name).inputSchema.properties[field].description;
   const copy = structuredClone(tools);
   const property = copy.find(tool => tool.name === name).inputSchema.properties[field];
-  assert.match(property.description, /implementation cost in USD from the current signed or approved quote/);
+  assert.equal(property.description, reviewedRoiKnownMetricsDescription);
   property.description = reviewed;
   return copy;
 }

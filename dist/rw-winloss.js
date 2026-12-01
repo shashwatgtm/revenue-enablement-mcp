@@ -105,9 +105,9 @@ Confirm the buyer's actual decision and correct the selected outcome or notes be
     const isPortfolio = analysisType === 'deal_portfolio' || analysisType === 'loss_pattern';
     if (isPortfolio && !multiple)
         return (0, missing_input_ts_1.missingInput)('multiple_deals', 'the observed outcome and evidence for each deal to compare');
-    if (analysisType === 'single_deal' && !outcome && lossRead.state !== 'affirmed') {
-        return (0, missing_input_ts_1.missingInput)('deal_outcome', 'the actual decision the buyer made');
-    }
+    const outcomeGap = analysisType === 'single_deal' && !outcome && lossRead.state !== 'affirmed'
+        ? (0, missing_input_ts_1.missingInput)('deal_outcome', 'the actual decision the buyer made') + '\n\n'
+        : '';
     const days = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'day' : 'days'}`;
     const q = (s) => `"${s.trim().replace(/^["“”]|["“”]$/g, '').replace(/[.]$/, '')}"`;
     const lowerRole = (t) => t.replace(/\b([A-Z])([a-z]+)\b/g, (_m, a, b) => `${a.toLowerCase()}${b}`);
@@ -463,6 +463,6 @@ Confirm the buyer's actual decision and correct the selected outcome or notes be
     const title = analysisType === 'single_deal' ? 'Win/Loss Analysis: Single Deal' : analysisType === 'competitor_analysis' ? 'Competitive Win/Loss Analysis' : analysisType === 'loss_pattern' ? 'Loss Pattern Analysis' : 'Deal Portfolio Analysis';
     const heading = P.name || P.label ? `# ${title}: ${P.name || P.label}` : `# ${title}`;
     void dealtext_ts_1.clip;
-    return `${heading}\n\n${ctx.line}\n\n## Write-up\n\n${para.join('\n\n')}\n\n${qBlock}${sectorBlock}${given}${sharpen.length ? `\n${sharpenBlock}` : ''}`.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+    return `${heading}\n\n${outcomeGap}${ctx.line}\n\n## Write-up\n\n${para.join('\n\n')}\n\n${qBlock}${sectorBlock}${given}${sharpen.length ? `\n${sharpenBlock}` : ''}`.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 }
 //# sourceMappingURL=rw-winloss.js.map

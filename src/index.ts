@@ -1842,9 +1842,9 @@ ${EXAMPLES}
   // Run 18 D65 (display only; every calculation above keeps full precision): the printed totals are sums or differences of the
   // printed parts: Year 1 Total Investment = Solution Cost + Implementation, Total Quantified Value = the printed value parts
   // (one part, or four in "multiple" mode), Net Annual Benefit = Total Quantified Value - Annual Investment.
-  const quotedCost = knownMetrics.match(/^Implementation cost:\s*(?:USD\s*|\$)\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*$/im);
-  const cost = quotedCost ? Number(quotedCost[1].replace(/,/g, '')) : NaN;
-  const implementationYear1 = Number.isFinite(cost) ? wholeDollars(cost) : null;
+  const quotes = knownMetrics.matchAll(/^Implementation cost:[ \t]*(?:USD[ \t]*|\$)[ \t]*(\d+(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*$/gim);
+  const amounts = [...new Set(Array.from(quotes, quote => Number(quote[1].replace(/,/g, ''))))];
+  const implementationYear1 = amounts.length === 1 && Number.isFinite(amounts[0]) ? wholeDollars(amounts[0]) : null;
   const year1Total = implementationYear1 === null ? null : printedSum([investment, implementationYear1]);
   const implementationGap = implementationYear1 === null
     ? '\n\n' + missingInput('implementation cost', 'the quoted one time cost in known metrics as Implementation cost: USD followed by the amount')

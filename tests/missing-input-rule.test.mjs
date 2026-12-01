@@ -80,3 +80,14 @@ test('a quantified ROI case with no annual price never substitutes one', async (
   assert.match(text, /^MISSING: solution price$/m);
   assert.doesNotMatch(text, /\*\*\d+%\*\* ROI|\$7,200|\$1,080/);
 });
+
+test('the first year investment needs a quoted cost and accepts an explicit zero', async () => {
+  const args = { your_solution: 'Fund an ABM campaign', primary_value_driver: 'cost_reduction', annual_value_estimate: 72000, solution_price: 36000 };
+  const missing = answer(await call('roi_business_case_builder', args));
+  assert.match(missing, /^MISSING: implementation cost$/m);
+  assert.doesNotMatch(missing, /\$5,400/);
+  const supplied = answer(await call('roi_business_case_builder', { ...args, known_metrics: 'Implementation cost: USD 0' }));
+  assert.doesNotMatch(supplied, /^MISSING: implementation cost$/m);
+  assert.match(supplied, /\| \*\*Implementation\*\* \| \$0 \|/);
+  assert.match(supplied, /\| \*\*Total Investment\*\* \| \$36,000 \|/);
+});

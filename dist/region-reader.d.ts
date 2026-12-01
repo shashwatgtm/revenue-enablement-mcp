@@ -22,5 +22,5 @@ export declare function sellerMarketStates(args: unknown): {
     state: 'yes' | 'no' | 'unclear';
 }[];
 export declare function readRegionContext(args: unknown, dealTitle?: string): RegionReading;
-export declare function regionNotes(args: unknown, dealTitle?: string): string;
+export declare function regionNotes(args: unknown, dealTitle?: string, softwarePurchase?: boolean): string;
 //# sourceMappingURL=region-reader.d.ts.map

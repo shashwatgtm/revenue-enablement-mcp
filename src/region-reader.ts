@@ -347,7 +347,7 @@ function renderNote(n:RegionNote,countries:string[]):string {
  const again=!!sources&&printedSources.has(sources);if(sources)printedSources.add(sources);
  return countryScope+n.text+condition+(sources?(again?' Same source as above.':' Source: '+sources+'.'):'');
 }
-export function regionNotes(args:unknown,dealTitle?:string):string {
+export function regionNotes(args:unknown,dealTitle?:string,softwarePurchase=false):string {
  printedSources=new Set<string>();printedTexts=new Set<string>();
  const reading=readRegionContext(args,dealTitle),outside=outsideMarkets(args,dealTitle);if(!reading.regions.length&&!outside.length)return namesAPlace(args)?'':NO_REGION_SUFFIX;
  const out=['','','## Region and industry context','','Draft for owner review. These checks use the market context in your description. They do not change the scores or market arithmetic above.'];
@@ -365,7 +365,7 @@ export function regionNotes(args:unknown,dealTitle?:string):string {
   let shown=0,sourced=0;
   const levels:RegionContext[]=[data.defaults,...(vertical?[vertical.context]:[]),...(subtype?[subtype.context]:[])];
   for(const field of Object.keys(LABELS) as ContextField[]){
-   const seen=new Set<string>(),notes=levels.flatMap(c=>c[field]).filter(n=>{const key=JSON.stringify(n);if(seen.has(key)||!applies(n,match))return false;seen.add(key);return true;});
+   const seen=new Set<string>(),notes=levels.flatMap(c=>c[field]).filter(n=>{const key=JSON.stringify(n);if(softwarePurchase && /e[ -]?way bill|movement of goods/i.test(key))return false;if(seen.has(key)||!applies(n,match))return false;seen.add(key);return true;});
    shown+=notes.length;sourced+=notes.filter(n=>n.source_ids.length).length;
    const fresh=notes.filter(n=>{if(printedTexts.has(n.text))return false;printedTexts.add(n.text);return true;});
    if(fresh.length)out.push('',LABELS[field]+':',...fresh.map(n=>renderNote(n,match.countries)));

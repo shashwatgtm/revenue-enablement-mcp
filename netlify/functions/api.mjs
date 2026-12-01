@@ -10,6 +10,7 @@ import { countUse } from "../lib/usage-count.mjs";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { escapeText, escapePiece, jsonInert } from "../../src/escape-inputs.ts";
+import { DEAL_COACH_RULES } from "../../src/deal-coach-rules.ts";
 import { createServer } from "../../src/index.ts";
 
 const MAX_BODY_BYTES = 32000;
@@ -129,7 +130,11 @@ function coerce(prop, raw, key, errors) {
 }
 
 function validate(tool, input) {
-  const props = (tool.inputSchema && tool.inputSchema.properties) || {};
+  const schemaProps = tool.inputSchema?.properties || {};
+  // Currency is already on the live form. The stacked base omits it from its MCP inventory.
+  const props = tool.name === "deal_strategy_coach" && !schemaProps.currency
+    ? { ...schemaProps, currency: { type: "string", enum: Object.keys(DEAL_COACH_RULES.annualWalkAwayBelow) } }
+    : schemaProps;
   const required = (tool.inputSchema && tool.inputSchema.required) || [];
   const errors = [];
   const args = {};
@@ -252,7 +257,11 @@ export default async (req, context) => {
     if (!tool) return reply(404, { ok: false, error: `Unknown tool: ${escapeText(String(toolName))}.` });
     // Run 15 D39: each part of an object from a form post gets the type its schema asks for (a number box gives a number).
     const partErrors = [];
-    const props = (tool.inputSchema && tool.inputSchema.properties) || {};
+    const schemaProps = tool.inputSchema?.properties || {};
+  // Currency is already on the live form. The stacked base omits it from its MCP inventory.
+  const props = tool.name === "deal_strategy_coach" && !schemaProps.currency
+    ? { ...schemaProps, currency: { type: "string", enum: Object.keys(DEAL_COACH_RULES.annualWalkAwayBelow) } }
+    : schemaProps;
     for (const [parent, sub] of Object.entries(parts)) {
       const subProps = (props[parent] && props[parent].properties) || {};
       const obj = {};

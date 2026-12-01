@@ -6,6 +6,8 @@ exports.createServer = createServer;
 const missing_input_ts_1 = require("./missing-input.js");
 const input_evidence_ts_1 = require("./input-evidence.js");
 const reader_actions_ts_1 = require("./reader-actions.js");
+const deal_coach_rules_ts_1 = require("./deal-coach-rules.js");
+const deal_coach_facts_ts_1 = require("./deal-coach-facts.js");
 const region_reader_ts_1 = require("./region-reader.js");
 const echo_layer_ts_1 = require("./echo-layer.js");
 const pricing_lines_ts_1 = require("./pricing-lines.js");
@@ -1098,7 +1100,8 @@ function executeAccountPlanBuilder(args) {
 // Tool 2: Deal Strategy Coach
 function executeDealStrategyCoach(args) {
     const dealName = args.deal_name || 'Deal';
-    const dealValue = args.deal_value || 0;
+    const moneyFacts = (0, deal_coach_facts_ts_1.readDealMoney)(args);
+    const dealValue = moneyFacts.deal ? (0, deal_coach_facts_ts_1.formatDealMoney)(moneyFacts.deal) + (moneyFacts.conflict ? ' (confirm currency and value)' : moneyFacts.currency ? '' : ' (currency not supplied)') : undefined;
     const dealStage = args.deal_stage || 'discovery';
     const daysInStage = args.days_in_stage;
     const championStatus = args.champion_status;
@@ -1113,16 +1116,31 @@ function executeDealStrategyCoach(args) {
     const brief = (0, dealtext_ts_1.solutionBrief)(args.your_solution ? yourSolution : '');
     const P = brief.short || 'your solution';
     const bctx = { product: brief.short, sectorObjections: dealCtx.v?.objections, sectorName: dealCtx.v?.name, model: dealCtx.model };
-    const buyerRead = (0, text_signals_ts_4.signal)(economicBuyer, 'engaged');
-    const incumbentRead = (0, text_signals_ts_4.signal)(competitors, 'incumbent');
-    const blockerRead = (0, text_signals_ts_4.blockerReading)(blockers);
+    const narrated = [dealName, economicBuyer, competitors, blockers, nextSteps].join('; ');
+    const buyerText = [economicBuyer, blockers, nextSteps].join('; ');
+    const decisionMakerClauses = (0, text_signals_ts_4.clauses)(buyerText).filter(clause => /\b(?:CFO|economic buyer|budget owner|finance director)\b/i.test(clause));
+    const signoff = (0, text_signals_ts_4.readSignal)(decisionMakerClauses.join('; '), /\b(?:signed off|approved (?:the )?(?:purchase|budget|deal)|approved\s*$)\b/i);
+    const buyerRead = signoff.state === 'absent' ? (0, text_signals_ts_4.signal)(economicBuyer, 'engaged') : signoff;
+    const incumbentText = [competitors, blockers, nextSteps].join('; ');
+    const incumbentRead = (0, text_signals_ts_4.signal)(incumbentText, 'incumbent');
+    const blockerRead = (0, text_signals_ts_4.blockerReading)([blockers, nextSteps].join('; '));
     const buyerEngaged = args.economic_buyer_engagement ? args.economic_buyer_engagement === 'engaged' : buyerRead.state === 'affirmed';
     const incumbentPresent = args.incumbent_status ? args.incumbent_status === 'present' : incumbentRead.state === 'affirmed';
     const blockerPresent = args.blocker_status ? args.blocker_status === 'present' : blockerRead.state === 'affirmed';
-    const cancelledRead = (0, text_signals_ts_4.signal)([blockers, nextSteps].join('; '), 'cancelled');
+    const projectText = [dealName, blockers, nextSteps].join('; ');
+    const cancelledRead = (0, text_signals_ts_4.signal)(projectText, 'cancelled');
+    const activeRead = (0, text_signals_ts_4.readSignal)(projectText, /\bproject\s+(?:is\s+|still\s+|remains\s+)?active\b/i);
+    const projectRead = activeRead.state === 'affirmed' && cancelledRead.state === 'absent' ? { ...activeRead, state: 'negated' } : cancelledRead;
+    const conflicts = [
+        (0, deal_coach_facts_ts_1.factConflict)('economic buyer engagement', args.economic_buyer_engagement, 'engaged', 'not_engaged', buyerRead),
+        (0, deal_coach_facts_ts_1.factConflict)('incumbent status', args.incumbent_status, 'present', 'none', incumbentRead),
+        (0, deal_coach_facts_ts_1.factConflict)('blocker status', args.blocker_status, 'present', 'none', blockerRead),
+        (0, deal_coach_facts_ts_1.factConflict)('project status', args.project_status, 'cancelled', 'active', projectRead),
+        moneyFacts.conflict,
+    ].filter((value) => !!value);
     const cancelled = args.project_status ? args.project_status === 'cancelled' : cancelledRead.state === 'affirmed';
     if (cancelled)
-        return `# Deal Strategy Coach: ${dealName}\n\n## Hold: project cancelled\n\nHealth score: 0/100. Do not advance to signature. Confirm the cancellation with the buyer and remove the deal from the active forecast until a new project is explicitly confirmed.\n\n${args.project_status ? 'Basis: confirmed project status is cancelled.' : (0, text_signals_ts_4.evidenceLine)('Project status', cancelledRead)}\n\nA stage or champion label cannot turn a cancelled project into an active opportunity.`;
+        return `# Deal Strategy Coach: ${dealName}\n\n## Fix first\n\n**Rule that fired:** The deal has a high risk flag. Project cancelled.\n\n## Hold: project cancelled\n\nHealth score: 0/100. Do not advance to signature. Confirm the cancellation with the buyer and remove the deal from the active forecast until a new project is explicitly confirmed.\n\n${args.project_status ? 'Basis: confirmed project status is cancelled.' : (0, text_signals_ts_4.evidenceLine)('Project status', cancelledRead)}${conflicts.length ? '\n\n' + conflicts.join(' ') : ''}\n\nA stage or champion label cannot turn a cancelled project into an active opportunity.`;
     const compItems = splitItems(competitors).filter(c => !/^(?:none|no|n\/a|nobody)\b/i.test(c.trim()) && !['negated', 'unclear'].includes((0, text_signals_ts_4.signal)(c, 'incumbent').state) && (0, text_signals_ts_4.readSignal)(c, /\b(?:competitor\w*|rival|in (?:this|the) deal)\b/i).state !== 'negated');
     // Calculate deal health
     let healthScore = 70; // Start at 70
@@ -1144,12 +1162,17 @@ function executeDealStrategyCoach(args) {
         healthScore -= 20;
         healthFactors.push('High risk: No champion identified');
     }
-    // Economic buyer
+    // A later stage needs participation by the budget holder, not a title or an opposed text claim.
+    const lateStage = ['proposal', 'negotiation', 'closing'].includes(dealStage);
     if (buyerEngaged) {
         healthScore += 10;
         healthFactors.push('Economic buyer engaged');
     }
-    else if (economicBuyer) {
+    else if (lateStage && (economicBuyer || args.economic_buyer_engagement)) {
+        healthScore += 10 - deal_coach_rules_ts_1.DEAL_COACH_RULES.lateBuyerPenalty;
+        healthFactors.push(`High risk: Economic buyer engagement is required at proposal stage or later. The unengaged deal scores at least ${deal_coach_rules_ts_1.DEAL_COACH_RULES.lateBuyerPenalty} points lower.`);
+    }
+    else if (economicBuyer && args.economic_buyer_engagement !== 'not_engaged') {
         healthScore += 5;
         healthFactors.push('Note: Economic buyer identified but not engaged');
     }
@@ -1158,24 +1181,19 @@ function executeDealStrategyCoach(args) {
         healthFactors.push('High risk: Economic buyer unknown');
     }
     // Days in stage penalty
-    const stageDaysThreshold = {
-        prospecting: 14,
-        discovery: 21,
-        demo: 14,
-        proposal: 21,
-        negotiation: 30,
-        closing: 14,
-        stuck: 0
-    };
-    const threshold = stageDaysThreshold[dealStage] || 21;
-    if (daysInStage !== undefined && daysInStage > threshold * 2) {
+    const threshold = deal_coach_rules_ts_1.DEAL_COACH_RULES.stageDays[dealStage] ?? deal_coach_rules_ts_1.DEAL_COACH_RULES.stageDays.discovery;
+    const delayed = daysInStage !== undefined && daysInStage > threshold * deal_coach_rules_ts_1.DEAL_COACH_RULES.highRiskStageMultiple;
+    const recovery = dealStage === 'stuck' || delayed;
+    if (delayed) {
         healthScore -= 15;
-        healthFactors.push(`High risk: ${daysInStage} days in stage (more than 2x this tool's example threshold for the stage) ${EXAMPLE}`);
+        healthFactors.push(`High risk: ${daysInStage} days in stage exceeds the high risk limit of ${threshold * deal_coach_rules_ts_1.DEAL_COACH_RULES.highRiskStageMultiple} days (${deal_coach_rules_ts_1.DEAL_COACH_RULES.highRiskStageMultiple} times the ${threshold} day example for this stage).`);
     }
     else if (daysInStage !== undefined && daysInStage > threshold) {
         healthScore -= 5;
-        healthFactors.push(`Note: ${daysInStage} days in stage (above this tool's example threshold for the stage)`);
+        healthFactors.push(`Note: ${daysInStage} days in stage is above the ${threshold} day example for this stage.`);
     }
+    if (dealStage === 'stuck')
+        healthFactors.push('High risk: The deal is marked stuck.');
     // Competitor impact
     if (incumbentPresent) {
         healthScore -= 10;
@@ -1188,8 +1206,18 @@ function executeDealStrategyCoach(args) {
     // Blockers impact
     if (blockerPresent) {
         healthScore -= 10;
-        healthFactors.push('High risk: Known blockers present');
+        healthFactors.push(`High risk: Known blockers present.${blockers ? ` Blocker supplied: ${q((0, dealtext_ts_1.clip)(blockers, 110))}.` : ''}`);
     }
+    const risks = [
+        ...conflicts,
+        ...healthFactors.filter(factor => factor.startsWith('High risk: ')).map(factor => factor.slice('High risk: '.length)),
+    ];
+    const terms = (0, deal_coach_facts_ts_1.heavyTerms)([dealName, blockers, nextSteps].join('; '));
+    const call = (0, deal_coach_facts_ts_1.decideDeal)(closeDate, moneyFacts, terms, risks);
+    if (call.decision === 'Re-date')
+        healthFactors.push('High risk: ' + call.rule);
+    if (conflicts.length)
+        healthFactors.push(...conflicts.map(conflict => 'Warning: ' + conflict));
     healthFactors.push(args.economic_buyer_engagement ? `Economic buyer fact supplied: ${args.economic_buyer_engagement}; typed fact used.` : (0, text_signals_ts_4.evidenceLine)('Economic buyer text', buyerRead));
     healthFactors.push(args.incumbent_status ? `Incumbent fact supplied: ${args.incumbent_status}; typed fact used.` : (0, text_signals_ts_4.evidenceLine)('Competition text', incumbentRead));
     healthFactors.push(args.blocker_status ? `Blocker fact supplied: ${args.blocker_status}; typed fact used.` : (0, text_signals_ts_4.evidenceLine)('Blocker text', blockerRead));
@@ -1198,7 +1226,7 @@ function executeDealStrategyCoach(args) {
     if (healthScore < 50) {
         healthStatus = 'At Risk';
     }
-    else if (healthScore < 70) {
+    else if (healthScore < 70 || risks.length > 0 || call.decision === 'Re-date' || call.decision === 'Walk away') {
         healthStatus = 'Needs Attention';
     }
     const healthGaps = [
@@ -1208,6 +1236,52 @@ function executeDealStrategyCoach(args) {
         !args.incumbent_status && !competitors && (0, missing_input_ts_1.missingInput)('incumbent_status', 'whether the buyer is already using an alternative'),
         !args.blocker_status && !blockers && (0, missing_input_ts_1.missingInput)('blocker_status', 'whether any blocker is known'),
     ].filter(Boolean);
+    const due = (0, deal_coach_facts_ts_1.buyerDeadline)(narrated);
+    const discount = (0, deal_coach_facts_ts_1.discountEvidence)([economicBuyer, blockers, nextSteps, dealName].join('; '));
+    const discountAsked = discount.share !== undefined;
+    const annualMoney = moneyFacts.annual === undefined || !moneyFacts.currency ? undefined : { value: moneyFacts.annual, currency: moneyFacts.currency };
+    const tradeOptions = ['earlier payment', 'narrower scope', 'a customer reference'].filter(trade => !discount.offered.includes(trade));
+    const discountBlock = discountAsked ? [
+        '### Discount',
+        annualMoney
+            ? `The requested ${discount.share}% discount is ${(0, deal_coach_facts_ts_1.formatDealMoney)({ ...annualMoney, value: annualMoney.value * discount.share / 100 })} a year.`
+            : `The buyer requested ${discount.share}% off. Confirm the annual deal value and currency before putting a money amount on it.`,
+        discount.floor === undefined
+            ? 'Set your discount floor before you answer'
+            : `The requested ${discount.share}% ${discount.share > discount.floor ? 'exceeds' : 'is within'} the ${discount.floor}% discount limit you supplied.`,
+        discount.offered.length ? `The buyer already offered ${(0, dealtext_ts_1.joinList)(discount.offered)}.` : '',
+        tradeOptions.length ? `If you have room to move, ask for a new commitment such as ${(0, dealtext_ts_1.joinList)(tradeOptions)} if it fits this deal.` : 'Ask what additional commitment the buyer can make before you offer a concession.',
+    ].filter(Boolean).join('\n\n') : '';
+    const renewal = /\brenew(?:al|ing|s|ed)?\b/i.test(narrated);
+    const pilot = /\bpilot\b/i.test(narrated);
+    const pilotValue = moneyFacts.pilot;
+    const comparablePilot = pilotValue && moneyFacts.deal && moneyFacts.deal.value > 0 && !moneyFacts.conflict
+        && (!pilotValue.currency || !moneyFacts.currency || pilotValue.currency === moneyFacts.currency);
+    const pilotBlock = pilot ? [
+        '### Pilot',
+        comparablePilot ? `The pilot is ${Number((100 * pilotValue.value / moneyFacts.deal.value).toFixed(1))}% of the contract (${(0, deal_coach_facts_ts_1.formatDealMoney)({ ...pilotValue, currency: pilotValue.currency ?? moneyFacts.currency })} of ${(0, deal_coach_facts_ts_1.formatDealMoney)(moneyFacts.deal)}).`
+            : 'Confirm the pilot value and contract value on the same currency basis to calculate the pilot share.',
+        'Agree the success measures, the buyer who signs off, and the date when both sides decide whether the pilot moves to a paid rollout.',
+    ].join('\n\n') : '';
+    const renewBlock = renewal ? `### Renewal path\n\nReview usage and realised value with the buyer. Confirm the renewal notice date, budget owner, outstanding issues and the scope they intend to keep.${due ? ` Work back from ${due}.` : ''}` : '';
+    const miscBlocks = [due && `### Buyer deadline\n\nUse ${due} as the working deadline from the buyer context. Confirm the notice, review and approval dates with the buyer.`,
+        closeDate && (0, deal_coach_facts_ts_1.closeDateUtc)(closeDate) === undefined && 'Confirm the target close date with a day, month and year.',
+        call.thresholdNote, discountBlock, pilotBlock, renewBlock].filter(Boolean).join('\n\n');
+    const thisWeek = [
+        call.decision === 'Walk away' && 'Tell the buyer which terms make the deal unworkable. Reopen only if the decision maker can change them.',
+        call.decision === 'Re-date' && (due ? `Agree a new close date working back from ${due}.` : 'Agree a new close date and buyer milestone before updating the forecast.'),
+        conflicts.length > 0 && 'Reconcile the conflicting facts with the buyer before committing the deal.',
+        recovery && `Re-qualify or kill the deal. Agree what can change within ${deal_coach_rules_ts_1.DEAL_COACH_RULES.recoveryWeeks} weeks.`,
+        call.decision !== 'Walk away' && discountAsked && `Answer the buyer’s ${discount.share}% price request using the discount calculation and confirm what they will commit to in return.`,
+        call.decision !== 'Walk away' && blockerPresent && `Get an owner and a resolution date for ${blockers ? q((0, dealtext_ts_1.clip)(blockers, 110)) : 'the blocker'}.`,
+        call.decision !== 'Walk away' && !buyerEngaged && 'Confirm who owns the budget and get that person into the next decision meeting.',
+        call.decision !== 'Walk away' && (championStatus === 'no_champion' || championStatus === 'potential_champion') && 'Check who will advocate for this purchase internally and what they need.',
+        call.decision !== 'Walk away' && due && call.decision !== 'Re-date' && `Work back from ${due} for the buyer’s review and approval.`,
+        call.decision === 'Push' && pilot && 'Agree the pilot acceptance criteria and the rollout decision with the buyer.',
+        call.decision === 'Push' && renewal && 'Review usage and renewal scope with the buyer.',
+        call.decision === 'Push' && nextSteps && `Confirm the proposed next step with the buyer: ${nextSteps}`,
+        call.decision === 'Push' && !nextSteps && !pilot && !renewal && (lateStage ? 'Agree the next written approval with the economic buyer.' : 'Set the next meeting around the problem the buyer needs solved.'),
+    ].filter(Boolean).map(step => '- [ ] ' + step).join('\n');
     const healthAssessment = healthGaps.length
         ? healthGaps.join('\n\n')
         : `### Health Score: ${healthScore}/100 (${healthStatus})
@@ -1377,11 +1451,11 @@ function executeDealStrategyCoach(args) {
 - Champion has left or disengaged
 - Budget moved to other priorities
 - Competitor selected
-- No response in 3+ attempts ${EXAMPLE}
+- No response in ${deal_coach_rules_ts_1.DEAL_COACH_RULES.recoveryAttempts} or more attempts ${EXAMPLE}
 - Problem not urgent enough
 
 **Decision Framework:**
-- Commit to resolution in 2 weeks ${EXAMPLE}
+- Commit to resolution in ${deal_coach_rules_ts_1.DEAL_COACH_RULES.recoveryWeeks} weeks ${EXAMPLE}
 - Either unstick or move out of pipeline`
     };
     // Generate specific recommendations
@@ -1404,7 +1478,7 @@ Without a champion nobody sells for you when you are not in the room. Immediate 
 
 `;
     }
-    if (!economicBuyer) {
+    if (!economicBuyer && !buyerEngaged) {
         specificRecs += `
 ### Note: Economic Buyer Unknown
 
@@ -1417,7 +1491,7 @@ The economic buyer was not supplied.${dealCtx.v ? ` In ${dealCtx.v.name}, ${lowe
 
 `;
     }
-    if (competitors) {
+    if (compItems.length) {
         specificRecs += `
 ### Competitive Strategy
 
@@ -1461,14 +1535,25 @@ ${sectorNotes(dealCtx.v)}
 
 `;
     }
+    const stagePlan = call.decision === 'Walk away'
+        ? `### Re-qualify or kill the deal\n\nThe buyer would need to revisit these terms: ${terms.join(', ')}.\n\n${stageStrategies.stuck.slice(stageStrategies.stuck.indexOf('**Kill Criteria'))}`
+        : recovery ? stageStrategies.stuck
+            : discountAsked && ['negotiation', 'closing'].includes(dealStage) ? ''
+                : stageStrategies[dealStage] || stageStrategies.discovery;
     return `# Deal Strategy Coach: ${dealName}
 
-## Deal Health Assessment
+## ${call.decision}
+
+**Rule that fired:** ${call.rule}
+
+${miscBlocks}
+
+${call.decision === 'Walk away' ? `${stagePlan}\n\n### This Week\n${thisWeek}` : `## Deal Health Assessment
 
 | Metric | Value |
 |--------|-------|
 | **Deal Name** | ${dealName} |
-| **Deal Value** | ${hasValue(args.deal_value) ? money(dealValue) : NOT_SUPPLIED} |
+| **Deal Value** | ${dealValue ?? NOT_SUPPLIED} |
 | **Current Stage** | ${dealStage.charAt(0).toUpperCase() + dealStage.slice(1)} |
 | **Days in Stage** | ${hasValue(args.days_in_stage) ? daysInStage : NOT_SUPPLIED} |
 | **Target Close** | ${closeDate || 'Not set'} |
@@ -1482,7 +1567,7 @@ ${healthFactors.map(f => `- ${f}`).join('\n')}
 ### The shape of this deal
 
 ${[
-        `- **Stage:** ${dealStage}${hasValue(args.days_in_stage) ? `, ${daysInStage} days in this stage` : ''}${hasValue(args.deal_value) ? `, worth ${money(dealValue)}` : ''}.`,
+        `- **Stage:** ${dealStage}${hasValue(args.days_in_stage) ? `, ${daysInStage} days in this stage` : ''}${dealValue !== undefined ? `, worth ${dealValue}` : ''}.`,
         `- **Champion:** ${championStatus === 'no_champion' ? 'none yet. Finding one comes before anything else.' : championStatus === 'potential_champion' ? 'a potential champion. Test them: do they have access to the buyer and a reason to push?' : championStatus === 'confirmed_champion' ? 'confirmed. Give them the material to sell internally.' : championStatus === 'multi_threaded' ? 'several contacts engaged (multi-threaded). Keep each one informed.' : 'status unconfirmed. Ask who advocates for the decision.'}`,
         `- **Economic buyer:** ${economicBuyer ? economicBuyer : `unknown.${dealCtx.v ? ` In ${dealCtx.v.name}, ${lowerFirstIfCommon(dealCtx.v.committee.split(';')[0])}.` : ''}`}`,
         compItems.length ? `- **Competition:** ${compItems.length} named (${(0, dealtext_ts_1.joinList)(compItems.map((c) => (0, dealtext_ts_1.clip)(c, 60)))}). Each is a row in the competitive table below.` : '- **Competition:** none named. Ask what they do today, including doing it by hand.',
@@ -1492,7 +1577,7 @@ ${[
 
 ---
 
-${stageStrategies[dealStage] || stageStrategies['discovery']}
+${stagePlan}
 
 ---
 
@@ -1500,18 +1585,8 @@ ${specificRecs}
 
 ## Immediate Actions
 
-### Next 24-48 Hours
-${championStatus === 'no_champion' ? '1. **Identify champion** (high priority): Cannot win without one' : championStatus === 'potential_champion' ? '1. **Confirm your potential champion** (medium priority): test them before you rely on them' : championStatus ? '1. Done: champion identified. Keep them engaged' : '1. Confirm the status of your deal champion.'}
-${!economicBuyer ? '2. **Find economic buyer** (high priority): Who controls budget?' : buyerEngaged ? '2. Economic buyer engagement supplied. Confirm the acceptance conditions.' : '2. **Confirm economic buyer engagement**: A named title does not establish participation or approval authority.'}
-3. **${buyerEngaged ? 'Advance the deal' : 'Confirm the buyer before committing'}**: ${!buyerEngaged ? 'Confirm the decision maker, participation and acceptance conditions before a commercial commitment. ' : ''}${nextSteps || (blockerPresent ? `Answer ${splitItems(blockers).length === 1 ? 'the blocker' : `the ${splitItems(blockers).length} blockers`} in writing and agree a date to review the answers with the buyer` : 'Schedule the next meeting with a clear agenda')}
-4. **Update CRM**: Document all new information
-
 ### This Week
-- [ ] Confirm or find champion
-- [ ] Map all stakeholders
-- [ ] Understand competitive position
-- [ ] Document buying process
-- [ ] Build/refine business case
+${thisWeek || '- [ ] Confirm the next buyer decision and who will own it.'}
 
 ---
 
@@ -1529,7 +1604,7 @@ Ask yourself:
 *Strategy generated for ${dealStage} stage deals*
 *Review with manager weekly*
 
-${SUGGESTIONS_FOOTER}`;
+${SUGGESTIONS_FOOTER}`}`;
 }
 // Tool 3: Discovery Question Bank
 // Run 21b: the measures of a sector, ordered by the user's own words. A measure that shares a word with the pain the user typed (or, less, with the
@@ -3686,7 +3761,9 @@ function createServer() {
             ? (0, price_comparison_ts_1.rivalQuoteFromLeverage)(safeArgs?.buyer_leverage)
             : '';
         const args = rivalQuote ? { ...safeArgs, competitor_price: rivalQuote } : safeArgs;
-        const dealTitle = name === 'mutual_action_plan_generator' && typeof typed?.deal_name === 'string' ? typed.deal_name : undefined;
+        const dealCoach = name === 'deal_strategy_coach';
+        const dealTitle = (dealCoach || name === 'mutual_action_plan_generator') && typeof typed?.deal_name === 'string' ? typed.deal_name : undefined;
+        const dealRegionTitle = dealCoach ? dealTitle?.replace(/\bPune\b/gi, 'Pune, India').replace(/\bSaudi\b(?!\s+Arabia)/gi, 'Saudi Arabia') : dealTitle;
         const advice = (0, software_policy_ts_1.softwareAdvice)(typed);
         if (advice)
             return { content: [{ type: 'text', text: advice }] };
@@ -3700,7 +3777,7 @@ function createServer() {
                 content: [
                     {
                         type: 'text',
-                        text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + (0, reader_actions_ts_1.withReadingGuide)(name, (0, input_evidence_ts_1.holdBuyerCopy)(name, args, (0, dealtext_ts_1.capitaliseSolutionPhrase)(result.replace(/\n{3,}/g, '\n\n'))), args) + ((0, decision_limits_ts_1.decisionLimit)(name, args).stop ? '' : (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)(typed, 'buyer'), dealTitle)),
+                        text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + (0, reader_actions_ts_1.withReadingGuide)(name, (0, input_evidence_ts_1.holdBuyerCopy)(name, args, (0, dealtext_ts_1.capitaliseSolutionPhrase)(result.replace(/\n{3,}/g, '\n\n'))), args) + ((0, decision_limits_ts_1.decisionLimit)(name, args).stop ? '' : (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)(typed, 'buyer'), dealRegionTitle, dealCoach)),
                     },
                 ],
             };

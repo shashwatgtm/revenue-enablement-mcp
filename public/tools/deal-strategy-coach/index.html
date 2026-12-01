@@ -346,34 +346,27 @@
 <section class="hx-section hx-sample hx-wash-top" aria-labelledby="sample-h">
   <h2 id="sample-h">What you get</h2>
   <p class="hx-sample-note">This sample is a made-up example, built from the inputs behind <em>Fill in an example</em>. It shows part of one section of the answer.</p>
-  <div class="hxr-body hx-result-body hx-sample-body"><h3 class="hxr-h3">Deal Health Assessment</h3>
-<div class="hx-table"><table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody><tr><td><strong>Deal Name</strong></td><td>logistics account expansion</td></tr><tr><td><strong>Deal Value</strong></td><td>$90,000</td></tr><tr><td><strong>Current Stage</strong></td><td>Demo</td></tr><tr><td><strong>Days in Stage</strong></td><td>20</td></tr><tr><td><strong>Target Close</strong></td><td>2026-12-15</td></tr><tr><td><strong>Solution</strong></td><td>route planning software for last-mile delivery, sold as an annual subscription</td></tr></tbody></table></div>
-<h4 class="hxr-h4">Health Score: 55/100 (Needs Attention)</h4>
-<p><em>Set by this tool&#39;s rule: a base score adjusted for champion status, economic buyer, days in stage, competitors and blockers (the factors below).</em></p>
-<p><strong>Health Factors:</strong></p>
-<ul>
-<li>Note: Champion not confirmed</li>
-<li>High risk: Economic buyer unknown</li>
-<li>Note: 20 days in stage (above this tool&#39;s example threshold for the stage)</li>
-<li>Economic buyer text: fact was not clear.</li>
-<li>Competition text: fact was not clear.</li>
-<li>Blocker text: fact was not clear.</li>
-</ul></div>
+  <div class="hxr-body hx-result-body hx-sample-body"><h3 class="hxr-h3">Fix first</h3>
+<p><strong>Rule that fired:</strong> Economic buyer unknown</p></div>
   <p class="hx-sample-more"><a href="#ex-h">See the full example answer</a> or <a href="#run">run it with your own details</a>.</p>
 </section>
 
 <section class="hx-section hx-run-sec" id="run" aria-label="Run Deal Strategy Coach">
-  <div class="win hx-form-win"><div class="win-bar"><span class="t">Run Deal Strategy Coach</span><span class="wb" aria-hidden="true"><i></i><i></i></span></div><form class="hx-form" method="post" action="/tools/revenue-enablement/api/tools/deal_strategy_coach" data-tool="deal_strategy_coach" data-title="Deal Strategy Coach"><p class="hx-help">You need: Deal name, Deal stage. You can add: Deal value, Days in stage, Champion status, Economic buyer, Competitors, Blockers, Next steps, Close date, Your solution, Your sector.</p>
+  <div class="win hx-form-win"><div class="win-bar"><span class="t">Run Deal Strategy Coach</span><span class="wb" aria-hidden="true"><i></i><i></i></span></div><form class="hx-form" method="post" action="/tools/revenue-enablement/api/tools/deal_strategy_coach" data-tool="deal_strategy_coach" data-title="Deal Strategy Coach"><p class="hx-help">Enter the deal name and stage. Add the facts you have about the buyer, blockers, incumbent and project so the coach can explain its decision.</p>
 <div class="hx-field"><label for="f-deal_name">Deal name <span class="hx-req" aria-hidden="true">*</span></label><input id="f-deal_name" name="deal_name" type="text" maxlength="6000" data-kind="string" required aria-required="true" aria-describedby="f-deal_name-help"><p class="hx-help" id="f-deal_name-help">Deal/opportunity name</p></div>
 <div class="hx-field"><label for="f-deal_value">Deal value <span class="hx-opt">(optional)</span></label><input id="f-deal_value" name="deal_value" type="number" step="any" inputmode="decimal" min="0" data-kind="number" aria-describedby="f-deal_value-help"><p class="hx-help" id="f-deal_value-help">Deal value in the supplied currency; if no currency is provided or identifiable, the amount is shown without a currency symbol.</p></div>
 <div class="hx-field"><label for="f-currency">Currency <span class="hx-opt">(optional)</span></label><select id="f-currency" name="currency" data-kind="string" aria-describedby="f-currency-help"><option value="" selected>Not supplied</option><option value="INR">INR</option><option value="USD">USD</option><option value="GBP">GBP</option><option value="EUR">EUR</option><option value="SGD">SGD</option><option value="AED">AED</option></select><p class="hx-help" id="f-currency-help">Choose the deal currency, or leave blank to read it from your deal text.</p></div>
 <div class="hx-field"><label for="f-deal_stage">Deal stage <span class="hx-req" aria-hidden="true">*</span></label><select id="f-deal_stage" name="deal_stage" data-kind="string" required aria-required="true" aria-describedby="f-deal_stage-help"><option value="" disabled selected>Choose one</option><option value="prospecting">Prospecting</option><option value="discovery">Discovery</option><option value="demo">Demo</option><option value="proposal">Proposal</option><option value="negotiation">Negotiation</option><option value="closing">Closing</option><option value="stuck">Stuck</option></select><p class="hx-help" id="f-deal_stage-help">Current deal stage</p></div>
 <div class="hx-field"><label for="f-days_in_stage">Days in stage <span class="hx-opt">(optional)</span></label><input id="f-days_in_stage" name="days_in_stage" type="number" step="any" inputmode="decimal" min="0" data-kind="number" aria-describedby="f-days_in_stage-help"><p class="hx-help" id="f-days_in_stage-help">Days the deal has been in current stage</p></div>
 <div class="hx-field"><label for="f-champion_status">Champion status <span class="hx-opt">(optional)</span></label><select id="f-champion_status" name="champion_status" data-kind="string" aria-describedby="f-champion_status-help"><option value="">Not specified</option><option value="no_champion">No champion</option><option value="potential_champion">Potential champion</option><option value="confirmed_champion">Confirmed champion</option><option value="multi_threaded">Multi-threaded (several contacts)</option></select><p class="hx-help" id="f-champion_status-help">Champion identification status</p></div>
+<div class="hx-field"><label for="f-economic_buyer_engagement">Economic buyer engagement <span class="hx-opt">(optional)</span></label><select id="f-economic_buyer_engagement" name="economic_buyer_engagement" data-kind="string" aria-describedby="f-economic_buyer_engagement-help"><option value="">Not supplied</option><option value="engaged">Engaged</option><option value="not_engaged">Not engaged</option><option value="unknown">Unknown</option></select><p class="hx-help" id="f-economic_buyer_engagement-help">Does the person who owns the budget actively participate in the decision?</p></div>
 <div class="hx-field"><label for="f-economic_buyer">Economic buyer <span class="hx-opt">(optional)</span></label><textarea id="f-economic_buyer" name="economic_buyer" rows="3" maxlength="6000" data-kind="string" aria-describedby="f-economic_buyer-help"></textarea><p class="hx-help" id="f-economic_buyer-help">Economic buyer name and engagement level</p></div>
+<div class="hx-field"><label for="f-incumbent_status">Incumbent status <span class="hx-opt">(optional)</span></label><select id="f-incumbent_status" name="incumbent_status" data-kind="string" aria-describedby="f-incumbent_status-help"><option value="">Not supplied</option><option value="present">Present</option><option value="none">None</option><option value="unknown">Unknown</option></select><p class="hx-help" id="f-incumbent_status-help">Does the buyer already use a competing supplier?</p></div>
 <div class="hx-field"><label for="f-competitors">Competitors <span class="hx-opt">(optional)</span></label><textarea id="f-competitors" name="competitors" rows="3" maxlength="6000" data-kind="string" aria-describedby="f-competitors-help"></textarea><p class="hx-help" id="f-competitors-help">Competitors in the deal and their position</p></div>
-<div class="hx-field"><label for="f-blockers">Blockers <span class="hx-opt">(optional)</span></label><textarea id="f-blockers" name="blockers" rows="3" maxlength="6000" data-kind="string" aria-describedby="f-blockers-help"></textarea><p class="hx-help" id="f-blockers-help">Known blockers or objections</p></div>
-<div class="hx-field"><label for="f-next_steps">Next steps <span class="hx-opt">(optional)</span></label><textarea id="f-next_steps" name="next_steps" rows="3" maxlength="6000" data-kind="string" aria-describedby="f-next_steps-help"></textarea><p class="hx-help" id="f-next_steps-help">Currently planned next steps</p></div>
+<div class="hx-field"><label for="f-blocker_status">Blocker status <span class="hx-opt">(optional)</span></label><select id="f-blocker_status" name="blocker_status" data-kind="string" aria-describedby="f-blocker_status-help"><option value="">Not supplied</option><option value="present">Present</option><option value="none">None</option><option value="unknown">Unknown</option></select><p class="hx-help" id="f-blocker_status-help">Is there an issue stopping the deal from moving?</p></div>
+<div class="hx-field"><label for="f-blockers">Blockers <span class="hx-opt">(optional)</span></label><textarea id="f-blockers" name="blockers" rows="3" maxlength="6000" data-kind="string" aria-describedby="f-blockers-help"></textarea><p class="hx-help" id="f-blockers-help">Include the terms the buyer requires, such as liability, audits or security questions.</p></div>
+<div class="hx-field"><label for="f-next_steps">Next steps <span class="hx-opt">(optional)</span></label><textarea id="f-next_steps" name="next_steps" rows="3" maxlength="6000" data-kind="string" aria-describedby="f-next_steps-help"></textarea><p class="hx-help" id="f-next_steps-help">Include the buyer’s dates, any discount requested, what the buyer has offered, and your discount floor if you have one. You can include the pilot and contract values here.</p></div>
+<div class="hx-field"><label for="f-project_status">Project status <span class="hx-opt">(optional)</span></label><select id="f-project_status" name="project_status" data-kind="string" aria-describedby="f-project_status-help"><option value="">Not supplied</option><option value="active">Active</option><option value="cancelled">Cancelled</option><option value="unknown">Unknown</option></select><p class="hx-help" id="f-project_status-help">Is the buyer still pursuing this project?</p></div>
 <div class="hx-field"><label for="f-close_date">Close date <span class="hx-opt">(optional)</span></label><input id="f-close_date" name="close_date" type="text" maxlength="6000" data-kind="string" aria-describedby="f-close_date-help"><p class="hx-help" id="f-close_date-help">Target close date</p></div>
 <div class="hx-field"><label for="f-your_solution">Your solution <span class="hx-opt">(optional)</span></label><textarea id="f-your_solution" name="your_solution" rows="3" maxlength="6000" data-kind="string" aria-describedby="f-your_solution-help"></textarea><p class="hx-help" id="f-your_solution-help">What you are selling</p></div>
 <div class="hx-field"><label for="f-your_sector">Your sector <span class="hx-opt">(optional)</span></label><select id="f-your_sector" name="your_sector" data-kind="string" aria-describedby="f-your_sector-help"><option value="">Not specified</option><option value="logistics_tech">Logistics tech</option><option value="fintech">Fintech</option><option value="saas">SaaS</option><option value="vertical_saas">Vertical saas</option><option value="ai_native">AI native</option><option value="ites">ITeS</option><option value="telecom">Telecom</option><option value="software">Software</option><option value="cybersecurity">Cybersecurity</option><option value="other">Other</option></select><p class="hx-help" id="f-your_sector-help">Optional: your company&#39;s own industry (not your customers'). When given, it decides the sector notes; when left out, the tool reads it from your words and stays neutral if they are unclear.</p></div>
@@ -420,7 +413,7 @@
 
 <section class="hx-section" aria-labelledby="ex-h">
   <h2 id="ex-h">Example answer</h2>
-  <p class="hx-prose">Generated on 12 November 2026 from this branch, with the inputs behind <em>Fill in an example</em>. Your own inputs give a different result.</p>
+  <p class="hx-prose">Generated from the inputs behind <em>Fill in an example</em>, using 21 November 2026 as the assessment date.</p>
   <article class="hxr hxr-example" aria-labelledby="ex-t">
     <header class="hxr-head">
       <p class="hxr-tag">Revenue Enablement report</p>
@@ -429,22 +422,25 @@
     </header>
     <div class="hxr-actions"><button type="button" class="hx-btn hx-btn-ghost" data-print>Print or save as PDF</button></div>
     <details class="hx-run"><summary>Show the full result</summary><div class="hxr-body hx-result-body hx-output"><h4 class="hxr-h2">Deal Strategy Coach: logistics account expansion</h4>
+<h5 class="hxr-h3">Fix first</h5>
+<p><strong>Rule that fired:</strong> Economic buyer unknown</p>
 <h5 class="hxr-h3">Deal Health Assessment</h5>
-<div class="hx-table"><table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody><tr><td><strong>Deal Name</strong></td><td>logistics account expansion</td></tr><tr><td><strong>Deal Value</strong></td><td>$90,000</td></tr><tr><td><strong>Current Stage</strong></td><td>Demo</td></tr><tr><td><strong>Days in Stage</strong></td><td>20</td></tr><tr><td><strong>Target Close</strong></td><td>2026-12-15</td></tr><tr><td><strong>Solution</strong></td><td>route planning software for last-mile delivery, sold as an annual subscription</td></tr></tbody></table></div>
-<h6 class="hxr-h4">Health Score: 55/100 (Needs Attention)</h6>
-<p><em>Set by this tool&#39;s rule: a base score adjusted for champion status, economic buyer, days in stage, competitors and blockers (the factors below).</em></p>
+<div class="hx-table"><table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody><tr><td><strong>Deal Name</strong></td><td>logistics account expansion</td></tr><tr><td><strong>Deal Value</strong></td><td>90,000 (currency not supplied)</td></tr><tr><td><strong>Current Stage</strong></td><td>Demo</td></tr><tr><td><strong>Days in Stage</strong></td><td>20</td></tr><tr><td><strong>Target Close</strong></td><td>2026-12-15</td></tr><tr><td><strong>Solution</strong></td><td>route planning software for last-mile delivery, sold as an annual subscription</td></tr></tbody></table></div>
+<p>MISSING: economic buyer engagement<br>Supply whether the budget owner is engaged.</p>
+<p>MISSING: incumbent status<br>Supply whether the buyer is already using an alternative.</p>
+<p>MISSING: blocker status<br>Supply whether any blocker is known.</p>
 <p><strong>Health Factors:</strong></p>
 <ul>
 <li>Note: Champion not confirmed</li>
 <li>High risk: Economic buyer unknown</li>
-<li>Note: 20 days in stage (above this tool&#39;s example threshold for the stage)</li>
+<li>Note: 20 days in stage is above the 14 day example for this stage.</li>
 <li>Economic buyer text: fact was not clear.</li>
 <li>Competition text: fact was not clear.</li>
 <li>Blocker text: fact was not clear.</li>
 </ul>
 <h6 class="hxr-h4">The shape of this deal</h6>
 <ul>
-<li><strong>Stage:</strong> demo, 20 days in this stage, worth $90,000.</li>
+<li><strong>Stage:</strong> demo, 20 days in this stage, worth 90,000 (currency not supplied).</li>
 <li><strong>Champion:</strong> a potential champion. Test them: do they have access to the buyer and a reason to push?</li>
 <li><strong>Economic buyer:</strong> unknown. In logistics tech, last mile delivery, the COO or Head of Supply Chain signs.</li>
 <li><strong>Competition:</strong> none named. Ask what they do today, including doing it by hand.</li>
@@ -492,20 +488,10 @@
 <li><strong>A proof point that lands:</strong> A before and after of cost per delivery or first attempt delivery at one hub, measured over a full cycle of busy and quiet weeks.</li>
 </ul>
 <h5 class="hxr-h3">Immediate Actions</h5>
-<h6 class="hxr-h4">Next 24-48 Hours</h6>
-<ol>
-<li value="1"><strong>Confirm your potential champion</strong> (medium priority): test them before you rely on them</li>
-<li value="2"><strong>Find economic buyer</strong> (high priority): Who controls budget?</li>
-<li value="3"><strong>Confirm the buyer before committing</strong>: Confirm the decision maker, participation and acceptance conditions before a commercial commitment. Schedule the next meeting with a clear agenda</li>
-<li value="4"><strong>Update CRM</strong>: Document all new information</li>
-</ol>
 <h6 class="hxr-h4">This Week</h6>
 <ul>
-<li>[ ] Confirm or find champion</li>
-<li>[ ] Map all stakeholders</li>
-<li>[ ] Understand competitive position</li>
-<li>[ ] Document buying process</li>
-<li>[ ] Build/refine business case</li>
+<li>[ ] Confirm who owns the budget and get that person into the next decision meeting.</li>
+<li>[ ] Check who will advocate for this purchase internally and what they need.</li>
 </ul>
 <hr>
 <h5 class="hxr-h3">Coaching Questions</h5>

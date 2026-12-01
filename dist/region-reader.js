@@ -472,7 +472,7 @@ function renderNote(n, countries) {
         printedSources.add(sources);
     return countryScope + n.text + condition + (sources ? (again ? ' Same source as above.' : ' Source: ' + sources + '.') : '');
 }
-function regionNotes(args, dealTitle) {
+function regionNotes(args, dealTitle, softwarePurchase = false) {
     printedSources = new Set();
     printedTexts = new Set();
     const reading = readRegionContext(args, dealTitle), outside = outsideMarkets(args, dealTitle);
@@ -497,7 +497,8 @@ function regionNotes(args, dealTitle) {
         let shown = 0, sourced = 0;
         const levels = [data.defaults, ...(vertical ? [vertical.context] : []), ...(subtype ? [subtype.context] : [])];
         for (const field of Object.keys(LABELS)) {
-            const seen = new Set(), notes = levels.flatMap(c => c[field]).filter(n => { const key = JSON.stringify(n); if (seen.has(key) || !applies(n, match))
+            const seen = new Set(), notes = levels.flatMap(c => c[field]).filter(n => { const key = JSON.stringify(n); if (softwarePurchase && /e[ -]?way bill|movement of goods/i.test(key))
+                return false; if (seen.has(key) || !applies(n, match))
                 return false; seen.add(key); return true; });
             shown += notes.length;
             sourced += notes.filter(n => n.source_ids.length).length;

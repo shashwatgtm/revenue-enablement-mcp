@@ -141,3 +141,62 @@ test('only an attributed implementation amount goes into first-year investment',
     assert.doesNotMatch(text, /\$38,000|\$39,000/);
   }
 });
+
+const withdrawalCases = [
+  {
+    name: 'legal withdraws the priced quote by reference',
+    knownMetrics: 'The current signed quote lists a one-time implementation cost of USD 2,000. Legal withdrew it yesterday.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // Withdrawing the quote removes the evidence for $2,000. The $36,000 fee alone cannot give a first-year total.
+  },
+  {
+    name: 'procurement rescinds the order form after an intervening note',
+    knownMetrics: 'The approved order form lists an implementation fee of USD 875.50. The calendar is open. Procurement has rescinded the order form.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The intervening calendar update supplies no replacement for the rescinded $875.50 fee, so the total is unknown.
+  },
+  {
+    name: 'withdrawing a priced quote also invalidates an explicit zero',
+    knownMetrics: 'The implementation cost is USD 0 per the signed quote; finance pulled that quote this morning.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The $0 depended on the pulled quote. Adding $0 to $36,000 would require current evidence of a zero fee.
+  },
+  {
+    name: 'a later passive revocation invalidates the named fee',
+    knownMetrics: 'The signed quote lists an implementation fee of USD 1,400. Finance confirmed the launch calendar. The implementation fee was subsequently revoked.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The calendar confirmation gives no fee. Once the $1,400 fee is revoked, $36,000 remains the recurring price only.
+  },
+  {
+    name: 'withdrawing a separately identified older quote preserves the current amount',
+    knownMetrics: 'The current approved quote lists an implementation cost of USD 730.50. Legal withdrew the older approved quote yesterday.',
+    yearOneImplementation: '$730.50',
+    yearOneInvestment: '$36,730.50',
+    // The stated current fee is still $730.50. Annual price $36,000 plus $730.50 gives $36,730.50.
+  },
+  {
+    name: 'an explicit denial of withdrawal preserves the quoted amount',
+    knownMetrics: 'The signed quote lists an implementation cost of USD 850. Legal hasn’t withdrawn it.',
+    yearOneImplementation: '$850',
+    yearOneInvestment: '$36,850',
+    // The quote still supports $850. Annual price $36,000 plus $850 gives $36,850.
+  },
+];
+
+for (const { name, knownMetrics, yearOneImplementation, yearOneInvestment } of withdrawalCases) {
+  test(name, async () => {
+    const text = answer(await call('roi_business_case_builder', {
+      your_solution: 'An ABM campaign for B2B sellers', primary_value_driver: 'cost_reduction',
+      solution_price: 36000, annual_value_estimate: 72000, known_metrics: knownMetrics,
+    }));
+    const investment = label => text.split('\n').find(line => line.startsWith(`| **${label}** |`))?.split('|')[2].trim();
+    assert.equal(investment('Implementation'), yearOneImplementation);
+    assert.equal(investment('Total Investment'), yearOneInvestment);
+    assert.equal(/^MISSING: implementation cost$/m.test(text), yearOneImplementation === 'MISSING');
+    assert.match(text, /\| \*\*ROI\*\* \| 100% \|/); // ($72,000 minus $36,000) divided by $36,000.
+  });
+}

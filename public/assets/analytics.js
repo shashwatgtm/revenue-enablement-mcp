@@ -7,7 +7,7 @@
    and an email click. No form field or address is sent; only the kind of lead and the page it came from.
    Connector sites add method "connect": a click on a link to a Use it in Claude or ChatGPT page (/connect/ or /integration). */
 (function (w, d) {
-  var KEY = "helix-consent", PRIVACY = (d.currentScript && d.currentScript.getAttribute("data-privacy")) || "/privacy/", done = false, evs = ["pointerdown", "keydown", "touchstart", "scroll"];
+  var KEY = "helix-consent", PRIVACY = (d.currentScript && d.currentScript.getAttribute("data-privacy")) || "https://revenue-enablement.gtmhelix.com/privacy/", done = false, evs = ["pointerdown", "keydown", "touchstart", "scroll"];
   function get() { try { return w.localStorage.getItem(KEY); } catch (e) { return null; } }
   function put(v) { try { w.localStorage.setItem(KEY, v); } catch (e) {} }
   function add(src, attrs) { var s = d.createElement("script"); s.async = true; s.src = src; for (var k in attrs) s.setAttribute(k, attrs[k]); d.head.appendChild(s); }
@@ -22,7 +22,7 @@
   }
   function banner() {
     if (d.getElementById("hx-consent")) return;
-    if (!d.getElementById("hx-consent-css")) { var st = d.createElement("link"); st.id = "hx-consent-css"; st.rel = "stylesheet"; st.href = "/assets/consent.css?v=c1"; d.head.appendChild(st); }
+    if (!d.getElementById("hx-consent-css")) { var st = d.createElement("link"); st.id = "hx-consent-css"; st.rel = "stylesheet"; st.href = "/tools/revenue-enablement/assets/consent.css?v=c1"; d.head.appendChild(st); }
     var b = d.createElement("div"); b.id = "hx-consent"; b.setAttribute("role", "region"); b.setAttribute("aria-label", "Cookie choice");
     var p = d.createElement("p");
     p.appendChild(d.createTextNode("We use Google Analytics cookies to count visits, only if you accept. "));
@@ -39,7 +39,7 @@
     evs.forEach(function (x) { w.removeEventListener(x, load, { passive: true }); });
     w.gtag("js", new Date());
     w.gtag("config", "G-21KXKCFV9Z");
-    add("/assets/ga/gtag.js?v=c1", {});
+    add("/tools/revenue-enablement/assets/ga/gtag.js?v=c1", {});
     add("https://analytics.ahrefs.com/analytics.js", { "data-key": "cUBwDdFGLepiLvlTQLPTBg" });
   }
   // Ahrefs sets window.AhrefsAnalytics once its script has run; a lead sent earlier waits for it (up to 5 seconds).

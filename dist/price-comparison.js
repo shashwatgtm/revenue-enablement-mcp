@@ -13,8 +13,9 @@ const QUOTE = /\bquote[sd]?\b/i;
 const QUOTE_LABEL = String.raw `(?:(?:signed|written|current|annual|yearly|monthly)\s+)*quote`;
 const NAMED_VENDOR = String.raw `[\p{L}\p{N}][\p{L}\p{N}.&'’-]*(?:\s+[\p{L}\p{N}][\p{L}\p{N}.&'’-]*){0,4}`;
 const QUOTE_PRICE = new RegExp(String.raw `(?:${RIVAL.source}(?:['’]s)?\s+(?:${QUOTE_LABEL}(?:\s+from\s+${NAMED_VENDOR})?\s*(?::|\s(?:of|at|for|was|is))\s*|quoted\s+)|${QUOTE_LABEL}\s+from\s+(?:the\s+)?${RIVAL.source}\s+(?:of|at|for|was|is)\s+)(?:${exports.QUOTED_AMOUNT.source})`, 'iu');
-const NON_DEAL_PRICE = /\b(?:catalogu?e|rate card|list pric(?:e|ing)|price (?:sheet|list)|(?:sample|example|illustrative|indicative|hypothetical) (?:quote|pric(?:e|ing)|rate|proposal|estimate)|(?:as|for) (?:an? )?(?:example|illustration)|(?:for|on) (?:an? |the )?(?:another|different|previous|prior) (?:deal|account|project|renewal|contract))\b/i;
+const NON_DEAL_PRICE = /\b(?:catalogu?e|rate card|list pric(?:e|ing)|price (?:sheet|list)|(?:sample|example|illustrative|indicative|hypothetical) (?:quote|pric(?:e|ing)|rate|proposal|estimate)|(?:as|for) (?:an? )?(?:example|illustration|demonstration)|(?:for|on) (?:an? |the )?(?:another|different|previous|prior) (?:deal|account|project|renewal|contract))\b/i;
 const NON_DEAL_REFERENCE = /^(?:that|this|it|(?:that|this|the) (?:amount|price|quote|figure))\s+(?:is|was|comes? from|came from|appears? in)\b/i;
+const ILLUSTRATIVE_REFERENCE = /\b(?:(?:just |only )?(?:an? (?:illustration|example|sample)|illustrative|hypothetical|indicative only))\b/i;
 function rivalQuoteFromLeverage(value) {
     if (typeof value !== 'string')
         return '';
@@ -22,7 +23,7 @@ function rivalQuoteFromLeverage(value) {
     if ((0, text_signals_ts_1.readSignal)(value, QUOTE).state !== 'affirmed')
         return '';
     const notes = (0, dealtext_ts_1.splitTopLevel)(value, /[;\n]/).flatMap(dealtext_ts_1.sentences);
-    if (notes.some(text => NON_DEAL_REFERENCE.test(text) && NON_DEAL_PRICE.test(text)))
+    if (notes.some(text => NON_DEAL_REFERENCE.test(text) && (NON_DEAL_PRICE.test(text) || ILLUSTRATIVE_REFERENCE.test(text))))
         return '';
     const quotes = notes.filter(text => QUOTE_PRICE.test(text) && !text.includes('?') && !uncertainty.test(text) && !NON_DEAL_PRICE.test(text)
         && (0, text_signals_ts_1.readSignal)(text, QUOTE).state === 'affirmed');

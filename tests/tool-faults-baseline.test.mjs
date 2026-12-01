@@ -9,7 +9,7 @@ const baseline = fixture('tool-faults-baseline.json');
 const liveInventory = JSON.parse(readFileSync(new URL('../docs/live-tools-list-20261201.json', import.meta.url), 'utf8')).result;
 const digest = result => createHash('sha256').update(JSON.stringify(result)).digest('hex');
 const changed = new Set([
-  'roi_business_case_builder', 'champion_enablement_kit', 'pricing_negotiation_guide', 'mutual_action_plan_generator', 'deal_strategy_coach',
+  'roi_business_case_builder', 'champion_enablement_kit', 'pricing_negotiation_guide', 'mutual_action_plan_generator',
 ]);
 const completeDeal = fixture('missing-input-cases.json').find(({ tool }) => tool === 'deal_strategy_coach');
 const cases = fixture('round5-reader-cases.json').filter(({ tool }) => !changed.has(tool))

@@ -42,8 +42,8 @@ after(() => {
 test('the approved ROI wording and restored deal currency preserve the remaining base contract', async () => {
   const {tools} = await rpc('tools/list');
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  const withoutCurrencyUpdate = ({ deal_strategy_coach, ...otherTools }) => otherTools;
-  assert.deepEqual(withoutCurrencyUpdate(contractDigests(restoreReviewedRoiDescription(tools))), withoutCurrencyUpdate(snapshot.tools), snapshot.base);
+  const expectedContract = { ...snapshot.tools, ...contractDigests([liveCoach]) };
+  assert.deepEqual(contractDigests(restoreReviewedRoiDescription(tools)), expectedContract, snapshot.base);
   assert.deepEqual([...samples.keys()].sort(), tools.map(tool => tool.name).sort());
 });
 

@@ -12,6 +12,8 @@ import { roiScopeDecline } from './roi-scope.ts';
 import { BUILD_PROFILE } from './build-profile.ts';
 import {reserveTools,isReserveTool,callReserveTool} from './reserve-tools.ts';
 import { attachWidgets } from './widget-layer.ts';
+import { attachHelixResults } from './helix-results.ts';
+import { WIDGET_ORIGIN } from './widget-origin.ts';
 import { waveTools, isWaveTool, callWaveTool } from './wave2-checkers.ts';
 import { clearanceAdvice, clearanceBlocker } from './text-signals.ts';
 import { decisionInputs, decisionHelp, decisionLimit } from './decision-limits.ts';
@@ -3764,6 +3766,7 @@ export function createServer(): Server {
     }
   });
 
+  attachHelixResults(server, BUILD_PROFILE.domainEnabled ? WIDGET_ORIGIN : undefined);
   return server;
 }
 

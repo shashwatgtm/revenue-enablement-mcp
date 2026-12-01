@@ -109,6 +109,10 @@ test('only an attributed implementation amount goes into first-year investment',
   for (const known_metrics of [
     currentQuote + ' Cycle time improved last year.',
     'The previous quote was superseded; ' + currentQuote,
+    currentQuote + ' The previous quote was superseded.',
+    currentQuote + ' Our older approved quote was withdrawn.',
+    currentQuote + ' Last year’s signed order form expired.',
+    'The implementation cost is USD 2,000 per the current approved quote. The prior quote was cancelled.',
   ]) {
     const confirmed = answer(await call('roi_business_case_builder', { ...args, known_metrics }));
     assert.equal(confirmed.match(totalInvestmentRow)?.[0], quoted.match(totalInvestmentRow)?.[0], known_metrics);
@@ -124,11 +128,12 @@ test('only an attributed implementation amount goes into first-year investment',
     'The one-time implementation cost is USD 2,000 per the approved quote from last quarter.',
     quote + ' The approved quote is from last year.',
     quote + ' It is from last year.',
-    quote + ' It was superseded.',
+    currentQuote + ' It was superseded.',
     quote + ' The approved quote was cancelled.',
     quote.slice(0, -1) + ', but it was superseded.',
-    quote + ' The quote has been superseded.',
-    quote + " This is last year's order form.",
+    currentQuote + ' The quote has been superseded.',
+    currentQuote + " This is last year's order form.",
+    currentQuote + ' The previous quote was superseded, but the current quote was cancelled.',
   ]) {
     const text = answer(await call('roi_business_case_builder', { ...args, known_metrics }));
     assert.match(text, /^MISSING: implementation cost$/m, known_metrics);

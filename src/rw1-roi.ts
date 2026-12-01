@@ -22,19 +22,27 @@ const AVOIDED_COST_WORDS = /\b(?:avoid(?:s|ed|ing)? (?:the |an? |estimated |futu
 const MONEY_AMOUNT = String.raw`(?:(?:[$€£₹]|\b(?:USD|EUR|GBP|INR))\s*\d[\d,.]*(?:\s*(?:[kmb]|thousand|million|billion|lakh|crore)\b)?|\b\d[\d,.]*\s+(?:dollars?|euros?|pounds?|rupees?)\b)`;
 const AVOIDED_MONEY = new RegExp(String.raw`\bavoid(?:s|ed|ing)?\s+(?:(?:an?|the|estimated|illustrative|about|roughly|up to|at least)\s+)*${MONEY_AMOUNT}|${MONEY_AMOUNT}(?:\s+(?:a year|per year|annually|was|were))*\s+avoided\b`, 'i');
 const IMPLEMENTATION_AMOUNT = /\bimplementation\s+(?:cost|fee|charge)\s*(?::|\b(?:of|is|at)\b)\s*(?:USD\s*\$?|\$)\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d,]|\.\d|\s*(?:\w{0,5}\s+)?(?:thousand|million|billion|lakhs?|crores?|[kmb]\b))/gi;
-const CONFIRMED_QUOTE = String.raw`\b(?:signed|accepted|approved|executed|confirmed|final)\s+(?:(?:written|vendor|supplier)\s+)?(?:quote|order form)\b`;
+const QUOTE_APPROVAL = String.raw`(?:signed|accepted|approved|executed|confirmed|final)\s+(?:(?:written|vendor|supplier)\s+)?`;
+const CONFIRMED_QUOTE = String.raw`\b(?:current(?:ly)?\s+)?${QUOTE_APPROVAL}(?:quote|order form)\b`;
+const CURRENT_QUOTE = /\bcurrent(?:ly)?\s+/i;
 const QUOTE_LEADS_COST = new RegExp(String.raw`${CONFIRMED_QUOTE}(?:\s+#\w+)?(?:\s*:\s*|\s+(?:lists|states|shows|specifies|includes|confirms|sets|has)\s+)(?:an?\s+|the\s+)?(?:one[- ]time\s+)?$`, 'i');
 const QUOTE_FOLLOWS_COST = new RegExp(String.raw`^\s*(?:per|under|from|as stated in)\s+(?:(?:the|our|a)\s+)?${CONFIRMED_QUOTE}`, 'i');
 const UNCONFIRMED_QUOTE = /\b(?:placeholders?|illustrative|hypothetical|for (?:example|planning)|planning (?:only|estimate)|draft quote|unsigned|unapproved|unconfirmed|unverified|budgetary|tentative|pending|estimate[ds]?|expired|(?:no|without|not)(?:\s+\w+){0,4}\s+(?:quote|order form)|(?:quote|order form).{0,50}\b(?:not|never)\s+(?:signed|approved|agreed|confirmed|accepted)|if)\b/i;
 const PAST_PERIOD = String.raw`(?:last|prior|previous)\s+(?:year|quarter|month|week)`;
-const INACTIVE_QUOTE = 'superseded|withdrawn|cancelled|canceled|void(?:ed)?';
+const PAST_QUOTE_AGE = String.raw`(?:${PAST_PERIOD}(?:['’]s)?|old|older|outdated|prior|previous|historical)`;
+const INACTIVE_QUOTE = 'superseded|withdrawn|cancelled|canceled|void(?:ed)?|expired';
 const PAST_QUOTE_STATUS = String.raw`(?:(?:was|is|has been)\s+)?(?:(?:from|dated|signed|approved|accepted|issued)\s+${PAST_PERIOD}|${INACTIVE_QUOTE}|no longer (?:valid|current)|not current)\b`;
 const PAST_QUOTE = new RegExp([
-  String.raw`\b(?:${PAST_PERIOD}(?:['’]s)?|old|outdated|prior|previous|historical|${INACTIVE_QUOTE})\s+(?:\w+\s+){0,3}(?:quote|order form)\b`,
+  String.raw`\b(?:${PAST_QUOTE_AGE}|${INACTIVE_QUOTE})\s+(?:\w+\s+){0,3}(?:quote|order form)\b`,
   String.raw`\b(?:quote|order form)\s+${PAST_QUOTE_STATUS}`,
   String.raw`(?:^|\b(?:but|however)\s+)(?:it|this|that)\s+${PAST_QUOTE_STATUS}`,
 ].join('|'), 'i');
+const SEPARATE_PAST_QUOTE_NOTE = new RegExp(String.raw`^(?:(?:the|our|a|an)\s+)?${PAST_QUOTE_AGE}\s+(?:${QUOTE_APPROVAL})?(?:quote|order form)\s+${PAST_QUOTE_STATUS}[.!]?$`, 'i');
 const RECURRING_CHARGE = /^\s*(?:\/\s*|(?:per|a|each)\s+)(?:week|month|quarter|year|seat|user|transaction)\b/i;
+
+function quoteCannotSupplyCost(note: string): boolean {
+  return UNCONFIRMED_QUOTE.test(note) || PAST_QUOTE.test(note);
+}
 
 export function readQuotedImplementationCost(text: string): number | null {
   const notes = splitTopLevel(text, /[;\n]/).flatMap(sentences);
@@ -43,14 +51,19 @@ export function readQuotedImplementationCost(text: string): number | null {
   for (const [index, note] of notes.entries()) {
     const matches = [...note.matchAll(IMPLEMENTATION_AMOUNT)];
     if (!matches.length) continue;
-    // The next note can qualify the quote, even when it names no price of its own.
-    const quoteNotes = [note, notes[index + 1] ?? ''];
-    if (quoteNotes.some(quoteNote => UNCONFIRMED_QUOTE.test(quoteNote) || PAST_QUOTE.test(quoteNote))) return null;
+    if (quoteCannotSupplyCost(note)) return null;
+    const nextNote = notes[index + 1] ?? '';
+    const nextDisqualifies = quoteCannotSupplyCost(nextNote);
     for (const match of matches) {
+      const before = note.slice(0, match.index);
       const after = note.slice(match.index + match[0].length);
       if (RECURRING_CHARGE.test(after)) return null;
+      const attribution = QUOTE_LEADS_COST.exec(before)?.[0] ?? QUOTE_FOLLOWS_COST.exec(after)?.[0];
+      // A full note naming a separate old quote can sit beside an explicitly current quote.
+      const separatePastQuote = attribution && CURRENT_QUOTE.test(attribution) && SEPARATE_PAST_QUOTE_NOTE.test(nextNote);
+      if (nextDisqualifies && !separatePastQuote) return null;
       amounts.add(Number(match[1].replace(/,/g, '')));
-      if (QUOTE_LEADS_COST.test(note.slice(0, match.index)) || QUOTE_FOLLOWS_COST.test(after)) confirmed = true;
+      if (attribution) confirmed = true;
     }
   }
   const [amount] = amounts;

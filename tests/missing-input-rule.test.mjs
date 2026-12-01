@@ -104,10 +104,15 @@ test('only an attributed implementation amount goes into first-year investment',
   const quoted = answer(await call('roi_business_case_builder', { ...args, known_metrics: quote }));
   assert.match(quoted, /\| \*\*Implementation\*\* \| \$2,000 \|/);
   assert.match(quoted, /\| \*\*Total Investment\*\* \| \$38,000 \|/);
-  const confirmed = answer(await call('roi_business_case_builder', {
-    ...args, known_metrics: 'The current approved quote lists a one-time implementation cost of USD 2,000. Cycle time improved last year.',
-  }));
-  assert.equal(confirmed.match(/^\| \*\*Total Investment\*\* .*$/m)?.[0], quoted.match(/^\| \*\*Total Investment\*\* .*$/m)?.[0]);
+  const currentQuote = 'The currently approved quote lists a one-time implementation cost of USD 2,000.';
+  const totalInvestmentRow = /^\| \*\*Total Investment\*\* .*$/m;
+  for (const known_metrics of [
+    currentQuote + ' Cycle time improved last year.',
+    'The previous quote was superseded; ' + currentQuote,
+  ]) {
+    const confirmed = answer(await call('roi_business_case_builder', { ...args, known_metrics }));
+    assert.equal(confirmed.match(totalInvestmentRow)?.[0], quoted.match(totalInvestmentRow)?.[0], known_metrics);
+  }
   for (const known_metrics of [
     'Implementation cost: USD 2,000\nThis is a planning placeholder. Finance has no agreed quote.',
     quote + ' This is a planning placeholder. Finance has no agreed quote.',
@@ -117,6 +122,7 @@ test('only an attributed implementation amount goes into first-year investment',
     'We saw the signed quote in a meeting about a projected implementation cost of USD 2,000.',
     'Last year’s signed quote lists a one-time implementation cost of USD 2,000.',
     'The one-time implementation cost is USD 2,000 per the approved quote from last quarter.',
+    quote + ' The approved quote is from last year.',
     quote + ' The quote has been superseded.',
     quote + " This is last year's order form.",
   ]) {

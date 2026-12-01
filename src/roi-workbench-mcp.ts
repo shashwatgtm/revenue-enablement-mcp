@@ -1,15 +1,16 @@
 import { escapeText } from './escape-inputs.ts';
 import { buildWorkbench, type WorkbenchResult } from './roi-workbench.ts';
-import { caseInput, WORKBENCH_ROUTES, type ProgrammeInput } from './roi-workbench-input.ts';
+import { caseInput, consumerOnlySeller, SELLER_SCOPE_DECLINE, WORKBENCH_ROUTES, type ProgrammeInput } from './roi-workbench-input.ts';
 
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const field = /(?:^|[;\n])\s*(ask|record|proposal|programme\s+[1-3])\s*:/gi;
 const workedBefore = /\b(?:last (?:time|quarter|year|cycle|list)|previous run|never (?:ran|run))\b/i;
 const historicalCounts = /\d+\s+(?:meetings?|demos?|SQLs?|opportunities|customers?)\b/i;
 const ownBudget = /\b(?:fund|spend|budget|payback|finance (?:accepts|wants))\b/i;
+type SellerDecline = { decline: string };
 
 /** Use the workbench when the caller brings a funding ask and record in today's free text fields. */
-export function mcpWorkbench(args: Record<string, unknown> | undefined): WorkbenchResult | undefined {
+export function mcpWorkbench(args: Record<string, unknown> | undefined): WorkbenchResult | SellerDecline | undefined {
   if (!args) return undefined;
   const solution = text(args.your_solution);
   const metrics = text(args.known_metrics);
@@ -17,6 +18,7 @@ export function mcpWorkbench(args: Record<string, unknown> | undefined): Workben
   const lines = [solution, metrics, process].filter(Boolean).join('\n');
   const fields = [...lines.matchAll(field)];
   if (!fields.length) {
+    if (consumerOnlySeller(solution)) return {decline:SELLER_SCOPE_DECLINE};
     const record = [metrics,process].filter(value => workedBefore.test(value)).join('\n');
     if (!record || !ownBudget.test(solution) || (!historicalCounts.test(record) && !/\bnever (?:ran|run)\b/i.test(record))) return undefined;
     const one = caseInput({question:1,programmes:[{ask:solution,record,proposal:''}]});
@@ -25,6 +27,7 @@ export function mcpWorkbench(args: Record<string, unknown> | undefined): Workben
   const programmes: ProgrammeInput[] = [];
   const newProgramme = (ask = ''): ProgrammeInput => ({ask,record:'',proposal:''});
   const unlabelled = lines.slice(0,fields[0].index).trim();
+  if (consumerOnlySeller(unlabelled)) return {decline:SELLER_SCOPE_DECLINE};
   let active = newProgramme(unlabelled);
   for (const [index,match] of fields.entries()) {
     const name = match[1].toLowerCase();
@@ -35,12 +38,14 @@ export function mcpWorkbench(args: Record<string, unknown> | undefined): Workben
     } else if (name === 'ask' || name === 'record' || name === 'proposal') active[name] = value;
   }
   programmes.push(active);
+  if (programmes.some(programme => consumerOnlySeller(programme.ask))) return {decline:SELLER_SCOPE_DECLINE};
   const question = programmes.length === 1 && active.proposal ? 5 : 1;
   const input = caseInput({question,programmes});
   return input && buildWorkbench(input,undefined,true);
 }
 
-export function workbenchText(result: WorkbenchResult): string {
+export function workbenchText(result: WorkbenchResult | SellerDecline): string {
+  if ('decline' in result) return result.decline;
   const sections = result.programmes.flatMap(programme => programme.decline ? [programme.decline,''] : [
     '## ' + programme.name, '### The ask', programme.askSummary,
     '### Your record', programme.recordSummary, ...programme.rateLines, ...programme.rateGaps,

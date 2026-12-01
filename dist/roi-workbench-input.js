@@ -1,8 +1,9 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.RATE_PAIRS = exports.rateKey = exports.WORKBENCH_ROUTES = exports.STAGE_NAMES = exports.STAGES = void 0;
+exports.RATE_PAIRS = exports.rateKey = exports.SELLER_SCOPE_DECLINE = exports.WORKBENCH_ROUTES = exports.STAGE_NAMES = exports.STAGES = void 0;
 exports.redactContacts = redactContacts;
 exports.caseInput = caseInput;
+exports.consumerOnlySeller = consumerOnlySeller;
 exports.intake = intake;
 exports.resolveChips = resolveChips;
 const roi_funding_ts_1 = require("./roi-funding.js");
@@ -30,6 +31,9 @@ const STAGE_PATTERNS = {
 };
 const NEGATED = /\b(?:not|never|excluding|instead of|rather than)\s*(?:about\s*)?(?:\w+\s+){0,2}$/i;
 const REVENUE_BASIS = ['annual', 'first 12 months', 'monthly'];
+const REVENUE_PERIOD = String.raw `(?:a year|per year|annually|a month|per month|monthly|in (?:its|their|the) first (?:year|12 months))\b`;
+const CONSUMER_ONLY = /\b(?:(?:B2C|D2C|consumer)[ -]only|(?:only|exclusively)\s+(?:sell(?:s|ing)?\s+(?:\S+\s+){0,4}?to\s+|serve(?:s|ing)?\s+|to\s+)?(?:consumers?|individuals?)|(?:consumers?|individuals?|B2C|D2C)\s+(?:only|exclusively))\b/i;
+exports.SELLER_SCOPE_DECLINE = 'This workbench is for sellers of B2B software and IT services. Add an ask for that business audience.';
 const GROUP_NAMES = {
     abm: 'ABM', events: 'Events', media: 'Paid media', outbound: 'Outbound',
     marketing: 'Demand generation', agency: 'Agency proposal', content: 'Content marketing',
@@ -61,11 +65,13 @@ function caseInput(value) {
     }));
     return { question, programmes };
 }
+function positiveMatches(text, pattern) {
+    return [...text.matchAll(new RegExp(pattern, pattern.flags.replace('g', '') + 'g'))]
+        .filter(match => !NEGATED.test(text.slice(Math.max(0, match.index - 25), match.index)));
+}
 function evidence(text, patterns, convert = value => value.trim()) {
     for (const pattern of patterns) {
-        const matches = [...text.matchAll(new RegExp(pattern, pattern.flags.replace('g', '') + 'g'))]
-            .filter(match => !NEGATED.test(text.slice(Math.max(0, match.index - 25), match.index)));
-        const unique = new Map(matches.map(match => [convert(match[1]), match[0].trim()]));
+        const unique = new Map(positiveMatches(text, pattern).map(match => [convert(match[1]), match[0].trim()]));
         if (unique.size > 1)
             return undefined;
         const match = [...unique][0];
@@ -86,12 +92,44 @@ function count(text, unit, qualifier = '') {
 function amount(text, label) {
     return evidence(text, [pattern(String.raw `\b(?:${label})\s*(?:(?:of|is|was|came to)\s+|[:=]\s*)?(${MONEY})`)], moneyToken);
 }
-function annualAmount(text) {
-    return evidence(text, [
-        pattern(String.raw `\b(?:ACV|ARR per (?:new )?customer|(?:annual )?revenue per (?:new )?customer|(?:a|one|each) (?:new )?customer pays|each pays|per customer)\s*(?:(?:of|is|about|roughly)\s+|[:=]\s*)?(${MONEY})`),
-        pattern(String.raw `(${MONEY})\s+(?:a year|per year|annually|a month|per month|in (?:its|their|the) first 12 months)(?:\s+each)?`),
-        pattern(String.raw `(${MONEY})\s+(?:each|per (?:new )?customer)\b`),
-    ], moneyToken);
+function revenueAmount(text, fee) {
+    const perCustomer = String.raw `(?:each|per (?:new )?customer)\b`;
+    const withPeriod = String.raw `(?:\s+${REVENUE_PERIOD})?`;
+    const labelledPatterns = [
+        pattern(String.raw `\b(?:ACV|ARR per (?:new )?customer|(?:(?:annual|monthly) )?revenue per (?:new )?customer|(?:a|one|each) (?:new )?customer pays|each pays|per customer)\s*(?:(?:of|is|about|roughly)\s+|[:=]\s*)?(${MONEY})${withPeriod}`),
+        pattern(String.raw `(${MONEY})\s+${REVENUE_PERIOD}\s+${perCustomer}`),
+        pattern(String.raw `(${MONEY})\s+${perCustomer}${withPeriod}`),
+    ];
+    const unlabelledPatterns = [pattern(String.raw `(${MONEY})\s+${REVENUE_PERIOD}`)];
+    const found = evidence(text, labelledPatterns, moneyToken);
+    const unlabelled = found ? undefined : evidence(text, unlabelledPatterns, moneyToken);
+    const amount = found ?? unlabelled;
+    if (!amount || !found && amount.value === fee?.value)
+        return undefined;
+    const explicit = evidence(text, [/\brevenue (?:period|basis)\s*[:=]\s*(annual|first 12 months|monthly)\b/i], value => value.toLowerCase());
+    const periodWords = /\b(first (?:year|12 months)|monthly|(?:per|a) month|annual|ACV|ARR per (?:new )?customer|(?:per|a) year|annually)\b/i;
+    const possible = new Map((found ? labelledPatterns : unlabelledPatterns).flatMap(candidate => positiveMatches(text, candidate).filter(match => moneyToken(match[1]) === amount.value)
+        .flatMap(match => positiveMatches(match[0], periodWords).map(period => {
+        const quote = period[1];
+        const value = /first/i.test(quote) ? 'first 12 months' : /month/i.test(quote) ? 'monthly' : 'annual';
+        return [value, quote];
+    }))));
+    const unique = possible.size === 1 ? [...possible][0] : undefined;
+    return { amount, basis: explicit ?? (unique && { value: unique[0], quote: unique[1] }) };
+}
+function consumerOnlySeller(text) {
+    return text.split(/[,.;!?\n]+|\bbut\b/i).some(clause => {
+        const match = CONSUMER_ONLY.exec(clause);
+        if (!match)
+            return false;
+        const before = clause.slice(0, match.index);
+        const after = clause.slice(match.index + match[0].length);
+        const buyerDescription = /^(?:B2C|D2C|consumer)[ -]only\b/i.test(match[0]) &&
+            /\b(?:for|to|targeting)\s+(?:(?:the|a|an)\s+)?$/i.test(before);
+        return !NEGATED.test(before) &&
+            !buyerDescription && !/\b(?:and|or)\s+$/i.test(before) &&
+            !/^\s+(?:and|or)\s+(?:also\s+)?(?:sell to\s+)?(?:B2B|business(?:es)?|companies|organi[sz]ations)\b/i.test(after);
+    });
 }
 function singleAmount(text, exclude) {
     const excluded = exclude.filter(Boolean).map(item => item.value);
@@ -128,12 +166,15 @@ function readProgramme(p, question) {
     const eligible = (0, roi_scope_ts_1.roiInScope)({ your_solution: work }) || (classification.group === 'events' && standaloneEvent)
         || (question === 5 && Boolean(proposal) && /\bagency\b/i.test(work));
     const group = question === 5 && eligible && ['marketing', 'other'].includes(classification.group) ? 'agency' : classification.group;
-    const proposalRevenue = annualAmount(proposal);
-    const proposalSpend = amount(proposal, 'spend|cost|fee|retainer|budget|price') ?? singleAmount(proposal, [proposalRevenue]);
+    const quotedFee = amount(proposal, 'spend|cost|fee|retainer|budget|price');
+    const quotedRevenue = revenueAmount(proposal, quotedFee);
+    const proposalSpend = quotedFee ?? singleAmount(proposal, [quotedRevenue?.amount]);
     const boardTarget = amount(ask, '(?:new )?ARR target|board target|target (?:new )?ARR');
-    const perCustomer = annualAmount(ask) ?? proposalRevenue;
-    const spend = amount(ask, 'spend|cost|budget|fee|investment|commit(?:ting)?')
-        ?? singleAmount(ask, [perCustomer, boardTarget]) ?? proposalSpend;
+    const statedSpend = amount(ask, 'spend|cost|budget|fee|investment|commit(?:ting)?');
+    const statedRevenue = revenueAmount(ask, statedSpend);
+    const perCustomer = statedRevenue ?? quotedRevenue;
+    const spend = statedSpend ?? singleAmount(ask, [statedRevenue?.amount, boardTarget]) ?? proposalSpend;
+    const separateProposalBasis = Boolean(statedRevenue && quotedRevenue);
     const chat = (0, roi_funding_chat_ts_1.readFundingChat)(ask, new Date('2000-01-01T00:00:00Z'));
     const payback = duration(ask, '(?:payback )?limit|finance (?:wants|accepts|allows)(?: payback)?|payback(?: target| within)?|recover (?:the )?spend')
         ?? (chat.limit === undefined ? undefined : evidence(ask, [pattern(String.raw `\b(${chat.limit})\s+months?\b`)]));
@@ -155,12 +196,7 @@ function readProgramme(p, question) {
     const namedRegion = evidence(ask, [/\b(India|UK|United Kingdom|US|United States|Gulf|UAE|Middle East and Africa|Southeast Asia|Singapore|Western Europe)\b/]);
     const region = namedRegion && geography ? { value: geography, quote: namedRegion.quote } : undefined;
     const usageWords = ask.match(USAGE)?.[0];
-    const basis = /\bfirst (?:year|12 months)\b/i.exec(ask);
-    const monthly = /\b(?:per|a) month(?: once (?:it has )?ramped)?\b/i.exec(ask);
-    const yearly = /\b(?:per year|a year|annually|ACV|ARR per customer)\b/i.exec(ask);
-    const revenueBasis = basis ? { value: 'first 12 months', quote: basis[0] } : monthly ? { value: 'monthly', quote: monthly[0] } :
-        yearly ? { value: 'annual', quote: yearly[0] } : !usageWords && perCustomer && /\b(?:each|per customer)\b/i.test(perCustomer.quote)
-            ? { value: 'annual', quote: perCustomer.quote } : undefined;
+    const revenuePeriod = ['revenueBasis', 'Revenue period (annual, first 12 months, or monthly)', perCustomer?.basis];
     const source = evidence(record, [/\b(CRM|(?:spread)?sheet|memory)\b/i]);
     const recordPeriod = evidence(record, [pattern(String.raw `\b(${CASE_PERIOD})\b`),
         /\b(a quarter|the last list|last time|previous run|the previous list)\b/i]);
@@ -169,15 +205,16 @@ function readProgramme(p, question) {
         ?? evidence(record, [pattern(String.raw `(${MONEY})\s+(?:of )?first[ -]year revenue\b`)], moneyToken);
     const recordSpend = amount(record, 'spend|spent|cost|budget') ?? singleAmount(record, [recordFirstYear]);
     const askFields = [
-        ['spend', 'Programme spend', spend], ['perCustomer', 'Revenue per new customer', perCustomer],
+        ['spend', 'Programme spend', spend], ['perCustomer', 'Revenue per new customer', perCustomer?.amount],
         ['payback', 'Payback finance accepts (months)', payback], ['cycle', 'Sales cycle (months)', cycle],
         ['period', 'Spend period', period], ['start', 'Spend start (year and month)', start, true],
         ['fyStart', 'Financial year start (month number)', fyStart, true], ['region', 'Region', region, true],
         ['margin', 'Gross margin (%)', margin, true], ['boardTarget', 'New ARR target', boardTarget, true],
-        ['revenueBasis', 'Revenue period (annual, first 12 months, or monthly)', revenueBasis, !usageWords],
         ['pricing', 'Usage pricing', usageWords ? { value: 'usage', quote: usageWords } : undefined, true],
         ['motion', 'How you sell (demo or self serve)', evidence(ask, [/\b(self[ -]serve|start free|sold by demo)\b/i], value => /demo/i.test(value) ? 'demo' : 'self serve'), true],
     ];
+    if (statedRevenue || !quotedRevenue)
+        askFields.push(revenuePeriod);
     const recordFields = [
         ['recordSource', 'Where the record came from', source], ['recordPeriod', 'Record period', recordPeriod],
         ['recordSpend', 'Recorded spend', recordSpend, group !== 'media'], ['recordFirstYear', 'Recorded first year revenue', recordFirstYear, !usageWords],
@@ -229,8 +266,12 @@ function readProgramme(p, question) {
         evidence(proposal, [pattern(String.raw `\b(${QUANTITY})\s+months?\s+payback\b`)], quantity);
     if (proposalSpend)
         proposalFields.push(['proposalSpend', 'Quoted fee', proposalSpend]);
-    if (proposalRevenue)
-        proposalFields.push(['proposalRevenue', 'Quoted revenue per customer', proposalRevenue]);
+    if (quotedRevenue) {
+        proposalFields.push(['proposalRevenue', 'Quoted revenue per customer', quotedRevenue.amount]);
+        proposalFields.push(separateProposalBasis
+            ? ['proposalRevenueBasis', 'Quoted revenue period (annual, first 12 months, or monthly)', quotedRevenue.basis]
+            : revenuePeriod);
+    }
     if (quotedPayback)
         proposalFields.push(['promisePayback', 'Quoted payback (months)', quotedPayback]);
     const recognized = proposalFields.flatMap(([, , item]) => item ? [item.quote] : []);
@@ -242,7 +283,9 @@ function readProgramme(p, question) {
     return {
         fields: [...chips(askFields, 'ask'), ...chips(recordFields, 'record'), ...chips(proposalFields, 'proposal')],
         name: GROUP_NAMES[group] ?? (classification.kind === 'enabler' ? 'Software or data purchase' : 'Marketing programme'),
-        group, classification: classification.kind, decline: work && !eligible ? roi_scope_ts_1.ROI_SCOPE_DECLINE : undefined, unsupportedPromises,
+        group, classification: classification.kind,
+        decline: consumerOnlySeller(ask) ? exports.SELLER_SCOPE_DECLINE : work && !eligible ? roi_scope_ts_1.ROI_SCOPE_DECLINE : undefined,
+        unsupportedPromises,
     };
 }
 function intake(input) {
@@ -251,7 +294,7 @@ function intake(input) {
 const AMOUNTS = new Set(['spend', 'perCustomer', 'recordSpend', 'recordFirstYear', 'boardTarget', 'proposalSpend', 'proposalRevenue']);
 const FREE_TEXT = new Set(['period', 'recordPeriod', 'recordSource', 'changeAtScale']);
 const CHOICES = {
-    revenueBasis: REVENUE_BASIS, motion: ['demo', 'self serve'], pricing: ['usage'],
+    revenueBasis: REVENUE_BASIS, proposalRevenueBasis: REVENUE_BASIS, motion: ['demo', 'self serve'], pricing: ['usage'],
     firstRun: ['yes'], region: ['India', 'Middle East and Africa', 'Southeast Asia', 'United Kingdom', 'United States', 'Western Europe'],
 };
 function resolveChips(programme, confirmations, useReadValues = false) {

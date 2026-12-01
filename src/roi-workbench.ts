@@ -3,7 +3,7 @@ import {
   readFundingMoney, requiredAnnualRevenue, wholeCount,
 } from './roi-funding.ts';
 import {
-  type CaseInput, type ProgrammeIntake, type Stage, RATE_PAIRS, STAGES, STAGE_NAMES, WORKBENCH_ROUTES,
+  type CaseInput, type ProgrammeIntake, type Stage, RATE_PAIRS, SELLER_SCOPE_DECLINE, STAGES, STAGE_NAMES, WORKBENCH_ROUTES,
   intake, rateKey, resolveChips,
 } from './roi-workbench-input.ts';
 
@@ -41,6 +41,8 @@ const countText = (count: number, stage: Stage) => show(count) + ' ' + countName
 const divide = (numerator: number | undefined, denominator: number | undefined) =>
   numerator !== undefined && denominator !== undefined && denominator > 0 ? numerator / denominator : undefined;
 const missing = (value: string | undefined) => value || 'MISSING';
+const annualRevenue = (amount: number | undefined, basis: string | undefined) =>
+  amount === undefined || basis === undefined ? undefined : basis === 'monthly' ? amount * 12 : amount;
 
 function deriveRates(counts: Counts) {
   const rates: Rates = new Map();
@@ -172,16 +174,22 @@ function checkPromises(values: Values, intake: ProgrammeIntake, rates: Rates, re
   const promises: PromiseCheck[] = [];
   const narratives: string[] = [];
   const proposalFee = suppliedMoney(values,'proposalSpend');
-  const customerRevenue = suppliedMoney(values,'proposalRevenue');
-  const givenCustomerRevenue = suppliedMoney(values,'perCustomer');
+  const hasQuotedRevenue = intake.fields.some(field => field.key === 'proposalRevenue');
+  const separatePeriod = intake.fields.some(field => field.key === 'proposalRevenueBasis');
+  const per = suppliedMoney(values,hasQuotedRevenue ? 'proposalRevenue' : 'perCustomer');
+  const basis = values[separatePeriod ? 'proposalRevenueBasis' : 'revenueBasis'];
   const proposalMonths = suppliedNumber(values,'promisePayback');
   const promisedCustomers = suppliedNumber(values,'promisecustomers');
-  const per = customerRevenue.value === undefined ? givenCustomerRevenue : customerRevenue;
-  const annual = values.revenueBasis === 'monthly' && customerRevenue.value === undefined ? (per.value ?? 0) * 12 : per.value;
-  const comparableMoney = proposalFee.currency && proposalFee.currency === per.currency && annual !== undefined;
+  const annual = annualRevenue(per.value,basis);
+  const fee = proposalFee.value;
   const grossMargin = suppliedNumber(values,'margin');
-  const payback = (customers: number) => comparableMoney ? cacPayback(proposalFee.value!,customers,annual!) : undefined;
-  if (proposalMonths !== undefined) narratives.push('The proposal quotes ' + months(proposalMonths) + ' of payback.');
+  const payback = (customers: number) =>
+    fee !== undefined && annual !== undefined && proposalFee.currency === per.currency ? cacPayback(fee,customers,annual) : undefined;
+  if (!basis && intake.fields.some(field => field.source === 'proposal')) {
+    narratives.push('Proposal payback: MISSING. Enter and confirm the ' + (separatePeriod ? 'quoted ' : '') +
+      'revenue period as annual, first 12 months, or monthly.');
+  }
+  if (basis && proposalMonths !== undefined) narratives.push('The proposal quotes ' + months(proposalMonths) + ' of payback.');
   const own = promisedCustomers === undefined ? undefined : payback(promisedCustomers);
   if (own) {
     narratives.push('Using its ' + countText(promisedCustomers!,'customers') + ' and quoted fee, the proposal implies ' + months(own.months) +
@@ -249,8 +257,7 @@ function assessProgramme(intake: ProgrammeIntake, values: Values, issues: string
   const mismatchedAsk = Boolean(spend.currency && per.currency && spend.currency !== per.currency);
   const needsRamp = intake.fields.some(chip => chip.key === 'ramp' && !chip.optional);
   const firstYearNeedsTime = usageFirstYear && limit !== undefined && limit < 12;
-  const yearly = per.value === undefined || mismatchedAsk || !values.revenueBasis || firstYearNeedsTime
-    ? undefined : values.revenueBasis === 'monthly' ? per.value * 12 : per.value;
+  const yearly = mismatchedAsk || firstYearNeedsTime ? undefined : annualRevenue(per.value,values.revenueBasis);
 
   if (!decline) {
     require('spend','Programme spend and its currency');
@@ -263,6 +270,9 @@ function assessProgramme(intake: ProgrammeIntake, values: Values, issues: string
     if (classification !== 'enabler') require('payback','Payback finance accepts in months');
     require('perCustomer','Revenue per new customer with its currency');
     require('revenueBasis','Period covered by revenue per new customer');
+    if (intake.fields.some(field => field.key === 'proposalRevenueBasis')) {
+      require('proposalRevenueBasis','Period covered by the proposal revenue per new customer');
+    }
     if (showFunnel) {
       require('cycle','First touch to signed deal in months');
       if (!firstRun) {
@@ -350,7 +360,8 @@ function assessProgramme(intake: ProgrammeIntake, values: Values, issues: string
   const need = primary?.revenue;
   const marginNeed = primary?.margin;
   const multiple = need?.measures?.multiple;
-  const headline = decline ? 'This ask falls outside marketing and GTM' :
+  const headline = decline === SELLER_SCOPE_DECLINE ? 'This workbench serves B2B software and IT services sellers' :
+    decline ? 'This ask falls outside marketing and GTM' :
     classification === 'enabler' ? 'Annual break even for a software or data purchase' :
     classification === 'brand' ? 'Brand, analyst relations and PR' :
     thin ? 'Your record has fewer than 3 customers' :

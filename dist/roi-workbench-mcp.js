@@ -20,6 +20,8 @@ function mcpWorkbench(args) {
     const lines = [solution, metrics, process].filter(Boolean).join('\n');
     const fields = [...lines.matchAll(field)];
     if (!fields.length) {
+        if ((0, roi_workbench_input_ts_1.consumerOnlySeller)(solution))
+            return { decline: roi_workbench_input_ts_1.SELLER_SCOPE_DECLINE };
         const record = [metrics, process].filter(value => workedBefore.test(value)).join('\n');
         if (!record || !ownBudget.test(solution) || (!historicalCounts.test(record) && !/\bnever (?:ran|run)\b/i.test(record)))
             return undefined;
@@ -29,6 +31,8 @@ function mcpWorkbench(args) {
     const programmes = [];
     const newProgramme = (ask = '') => ({ ask, record: '', proposal: '' });
     const unlabelled = lines.slice(0, fields[0].index).trim();
+    if ((0, roi_workbench_input_ts_1.consumerOnlySeller)(unlabelled))
+        return { decline: roi_workbench_input_ts_1.SELLER_SCOPE_DECLINE };
     let active = newProgramme(unlabelled);
     for (const [index, match] of fields.entries()) {
         const name = match[1].toLowerCase();
@@ -42,11 +46,15 @@ function mcpWorkbench(args) {
             active[name] = value;
     }
     programmes.push(active);
+    if (programmes.some(programme => (0, roi_workbench_input_ts_1.consumerOnlySeller)(programme.ask)))
+        return { decline: roi_workbench_input_ts_1.SELLER_SCOPE_DECLINE };
     const question = programmes.length === 1 && active.proposal ? 5 : 1;
     const input = (0, roi_workbench_input_ts_1.caseInput)({ question, programmes });
     return input && (0, roi_workbench_ts_1.buildWorkbench)(input, undefined, true);
 }
 function workbenchText(result) {
+    if ('decline' in result)
+        return result.decline;
     const sections = result.programmes.flatMap(programme => programme.decline ? [programme.decline, ''] : [
         '## ' + programme.name, '### The ask', programme.askSummary,
         '### Your record', programme.recordSummary, ...programme.rateLines, ...programme.rateGaps,

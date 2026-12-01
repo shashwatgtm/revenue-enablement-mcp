@@ -38,8 +38,10 @@ export type ProgrammeIntake = {
     decline?: string;
     unsupportedPromises: string[];
 };
+export declare const SELLER_SCOPE_DECLINE = "This workbench is for sellers of B2B software and IT services. Add an ask for that business audience.";
 export declare function redactContacts(text: string): string;
 export declare function caseInput(value: unknown): CaseInput | undefined;
+export declare function consumerOnlySeller(text: string): boolean;
 export declare const rateKey: (from: Stage, to: Stage) => string;
 export declare const RATE_PAIRS: [Stage, Stage][];
 export declare function intake(input: CaseInput): ProgrammeIntake[];

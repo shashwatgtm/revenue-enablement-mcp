@@ -17,6 +17,11 @@ const uk = {
   record:'Last year £200,000 on events gave 90 SQLs and 3 customers in our spreadsheet.',
   proposal:'£300,000, 150 SQLs, 10 new customers, £45,000 a year each, payback 8 months. Contacts: alex@example.com or +44 20 7946 0123. We promise better awareness.',
 };
+const monthlyAgency = {
+  ask:'Demand generation agency for our B2B software business. Gross margin 60%. Finance wants 12 months.',
+  record:'Last quarter, 10 SQLs gave 1 customer in CRM.',
+  proposal:'Fee USD 120,000. 5 new customers, USD 2,000 a month each.',
+};
 const shared = ' A new customer pays $60,000 in its first 12 months; payback limit 12 months.';
 const us = [
   {ask:'Events $240,000 for 3 events.' + shared + ' 40% meeting to opportunity and 20% opportunity to customer.',
@@ -70,6 +75,66 @@ test('UK agency promise is quoted, scrubbed and rerun on both bases',() => {
   assert.doesNotMatch(JSON.stringify(caseInput({question:5,programmes:[uk]})),/alex@example\.com|7946 0123/);
   assert.equal(redactContacts('020 7946 0123, 4155550132; USD 1000000000'),'[phone removed], [phone removed]; USD 1000000000');
   noBadLabels(output);
+});
+
+test('monthly agency payback uses CAC and monthly revenue on both bases',() => {
+  const request = caseInput({question:5,programmes:[monthlyAgency]});
+  const draft = intake(request)[0];
+  assert.equal(draft.fields.find(field => field.key === 'revenueBasis').value,'monthly');
+  const confirmed = Object.fromEntries(draft.fields.filter(field => field.value).map(field => [field.key,field.value]));
+  const result = buildWorkbench(request,[confirmed]).programmes[0];
+
+  // USD 120,000 / 5 customers = USD 24,000 CAC. USD 2,000 per month = USD 24,000 ARR per customer.
+  // Revenue payback: USD 24,000 CAC / USD 2,000 monthly revenue = 12 months.
+  // Gross margin payback: USD 24,000 CAC / (USD 2,000 x 60%) = 20 months.
+  const cac = 120000 / 5;
+  const monthlyRevenue = 2000;
+  const revenueMonths = cac / monthlyRevenue;
+  const marginMonths = cac / (monthlyRevenue * 0.6);
+  assert.match(result.proposalLines.join(' '),new RegExp(`${revenueMonths} months on revenue and ${marginMonths} months on gross margin`));
+  assert.equal(result.primary.revenue.counts.customers,5);
+
+  const rerun = run([{...monthlyAgency,proposal:monthlyAgency.proposal + ' 50 SQLs.'}],5).programmes[0];
+  // At 1 customer per 10 SQLs, 50 promised SQLs deliver 5 customers, so the same CAC and payback apply.
+  const promise = rerun.promises.find(item => item.stage === 'sqls');
+  assert.equal(promise.customersOnRecord,50 * (1 / 10));
+  assert.equal(promise.paybackOnRecord,revenueMonths);
+  assert.equal(promise.marginPaybackOnRecord,marginMonths);
+});
+
+test('missing and unconfirmed proposal revenue periods withhold payback',() => {
+  const noPeriod = {...monthlyAgency,proposal:monthlyAgency.proposal.replace(' a month','') + ' 50 SQLs.'};
+  const request = caseInput({question:5,programmes:[{...monthlyAgency,proposal:monthlyAgency.proposal + ' 50 SQLs.'}]});
+  const confirmed = Object.fromEntries(intake(request)[0].fields.filter(field => field.value && field.key !== 'revenueBasis')
+    .map(field => [field.key,field.value]));
+  const conflicting = {...monthlyAgency,proposal:monthlyAgency.proposal + ' USD 2,000 a year each. 50 SQLs.'};
+  for (const result of [run([noPeriod],5),run([conflicting],5),buildWorkbench(request,[confirmed])]) {
+    const programme = result.programmes[0];
+    assert.match(programme.askSummary,/Revenue per new customer: \$2,000 \(MISSING\)/);
+    assert.match(programme.proposalLines.join(' '),/Proposal payback: MISSING\. Enter and confirm the revenue period/);
+    assert.doesNotMatch(programme.proposalLines.join(' '),/\d+ months (?:on revenue|on gross margin|of payback)/);
+    const promise = programme.promises.find(item => item.stage === 'sqls');
+    assert.equal(promise.paybackOnRecord,undefined);
+    assert.equal(promise.marginPaybackOnRecord,undefined);
+  }
+  const corrected = buildWorkbench(request,[{...confirmed,revenueBasis:'monthly'}]).programmes[0];
+  assert.match(corrected.proposalLines.join(' '),/months on revenue and .*months on gross margin/);
+});
+
+test('the ask and the proposal use the periods of their own revenue amounts',() => {
+  const ask = monthlyAgency.ask + ' ARR per customer USD 48,000.';
+  const request = caseInput({question:5,programmes:[{...monthlyAgency,ask}]});
+  const extracted = intake(request)[0].fields;
+  assert.equal(extracted.find(field => field.key === 'revenueBasis').value,'annual');
+  assert.equal(extracted.find(field => field.key === 'proposalRevenueBasis').value,'monthly');
+  const accepted = Object.fromEntries(extracted.filter(field => field.value).map(field => [field.key,field.value]));
+  const answer = buildWorkbench(request,[accepted]).programmes[0];
+  assert.equal(answer.primary.revenue.counts.customers,Math.ceil(120000 / 48000));
+  assert.match(answer.proposalLines.join(' '),new RegExp(`${120000 / 5 / 2000} months on revenue`));
+  delete accepted.proposalRevenueBasis;
+  const unconfirmed = buildWorkbench(request,[accepted]).programmes[0];
+  assert.match(unconfirmed.proposalLines.join(' '),/Proposal payback: MISSING.*confirm the quoted revenue period/);
+  assert.doesNotMatch(unconfirmed.proposalLines.join(' '),/\d+ months (?:on revenue|on gross margin|of payback)/);
 });
 
 test('US mix ranks paid, events and outbound at the record and records the swing',() => {
@@ -194,6 +259,37 @@ test('the MCP tool consumes its existing text fields and preserves the sync bran
   assert.match(output,/Funding case for finance/);
   assert.match(output,/Book 45 minutes/);
   noBadLabels(output);
+});
+
+test('the MCP tool declines an explicit consumer-only seller before it produces a finance paper',async () => {
+  const call = createServer()._requestHandlers.get('tools/call');
+  const check = async (your_solution, known_metrics) => {
+    const answer = await call({method:'tools/call',params:{
+      name:'roi_business_case_builder',arguments:{your_solution,primary_value_driver:'revenue_increase',known_metrics},
+    }});
+    return answer.content[0].text;
+  };
+  const tagged = 'Ask: ' + monthlyAgency.ask + '\nRecord: ' + monthlyAgency.record + '\nProposal: ' + monthlyAgency.proposal;
+  for (const [solution,metrics] of [
+    ['We run a restaurant selling only to consumers.',tagged],
+    ['Our consumer-only restaurant wants to fund paid media.',undefined],
+    ['We sell to consumers only.',tagged],
+    ['We only sell to consumers and want to fund paid media.',tagged],
+  ]) {
+    const output = await check(solution,metrics);
+    assert.match(output,/workbench is for sellers of B2B software and IT services/i);
+    assert.doesNotMatch(output,/Funding case for finance|The paper for finance|proposal implies/i);
+  }
+  const mixed = await check('We sell to consumers and businesses.',tagged);
+  assert.match(mixed,/The paper for finance/);
+  const both = await check('We sell to B2B and B2C only.',tagged);
+  assert.match(both,/The paper for finance/);
+  const quoted = await check('We sell scheduling software to restaurants.',tagged + ' The campaign targets consumer-only restaurants.');
+  assert.match(quoted,/The paper for finance/);
+  const web = run([{...monthlyAgency,ask:'Our B2C-only business wants to fund a demand generation agency.'}],5).programmes[0];
+  assert.match(web.decline,/sellers of B2B software and IT services/i);
+  assert.equal(web.primary,undefined);
+  assert.deepEqual(web.proposalLines,[]);
 });
 
 const probes = JSON.parse(readFileSync(new URL('./fixtures/roi-funding-probes-20261113.json',import.meta.url)));

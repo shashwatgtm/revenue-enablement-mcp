@@ -1206,8 +1206,8 @@ function executeDealStrategyCoach(args: Record<string, unknown>): string {
     !championStatus && missingInput('champion_status', 'the confirmed status of your deal champion'),
     !args.economic_buyer_engagement && !economicBuyer && missingInput('economic_buyer_engagement', 'whether the budget owner is engaged'),
     daysInStage == null && missingInput('days_in_stage', 'the number of days the deal has been in this stage'),
-    !args.incumbent_status && incumbentRead.state !== 'affirmed' && incumbentRead.state !== 'negated' && !compItems.length && missingInput('incumbent_status', 'whether the buyer is already using an alternative'),
-    !args.blocker_status && blockerRead.state !== 'affirmed' && blockerRead.state !== 'negated' && missingInput('blocker_status', 'whether any blocker is known'),
+    !args.incumbent_status && !competitors && missingInput('incumbent_status', 'whether the buyer is already using an alternative'),
+    !args.blocker_status && !blockers && missingInput('blocker_status', 'whether any blocker is known'),
   ].filter(Boolean);
   const healthAssessment = healthGaps.length
     ? healthGaps.join('\n\n')
@@ -1844,7 +1844,7 @@ ${EXAMPLES}
   // (one part, or four in "multiple" mode), Net Annual Benefit = Total Quantified Value - Annual Investment.
   const quotes = knownMetrics.matchAll(/^Implementation cost:[ \t]*(?:USD[ \t]*|\$)[ \t]*(\d+(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*$/gim);
   const amounts = [...new Set(Array.from(quotes, quote => Number(quote[1].replace(/,/g, ''))))];
-  const implementationYear1 = amounts.length === 1 && Number.isFinite(amounts[0]) ? wholeDollars(amounts[0]) : null;
+  const implementationYear1 = amounts.length === 1 && Number.isFinite(amounts[0]) ? amounts[0] : null;
   const year1Total = implementationYear1 === null ? null : printedSum([investment, implementationYear1]);
   const implementationGap = implementationYear1 === null
     ? '\n\n' + missingInput('implementation cost', 'the quoted one time cost in known metrics as Implementation cost: USD followed by the amount')

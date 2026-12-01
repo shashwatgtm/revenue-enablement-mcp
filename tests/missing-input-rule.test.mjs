@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { after, before, mock, test } from 'node:test';
+import handle from '../netlify/functions/mcp.mjs';
+
+const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
+const cases = read('./fixtures/missing-input-cases.json');
+const live = read('../docs/live-tools-list-20261201.json');
+const now = Date.UTC(2026, 10, 16, 12);
+let requestId = 0;
+
+async function rpc(method, params = {}) {
+  const id = ++requestId;
+  const response = await handle(new Request('https://offline.invalid/mcp', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+  }));
+  assert.equal(response.status, 200);
+  const message = await response.json();
+  assert.equal(message.id, id);
+  assert.equal(message.error, undefined);
+  return message.result;
+}
+
+const call = (name, args) => rpc('tools/call', { name, arguments: args });
+const answer = result => result.content.filter(part => part.type === 'text').map(part => part.text).join('\n');
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const definitions = tools => tools.map(({ name, description, inputSchema, outputSchema }) => ({ name, description, inputSchema, outputSchema }));
+
+before(() => mock.timers.enable({ apis: ['Date'], now }));
+after(() => mock.timers.reset());
+
+const baseline = read('./fixtures/missing-input-baseline.json');
+test('the live tool inventory and schema bytes match the base', async () => {
+  const { tools } = await rpc('tools/list');
+  const expected = live.result.tools.map(tool => tool.name).sort();
+  assert.deepEqual(tools.map(tool => tool.name).sort(), expected);
+  assert.deepEqual(cases.map(testCase => testCase.tool).sort(), expected);
+  assert.equal(digest(definitions(tools)), baseline.definitions);
+  const initialize = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'regression', version: '1' } });
+  assert.deepEqual(initialize.serverInfo, baseline.serverInfo);
+});
+
+for (const { tool, args, field, label, blank } of cases) {
+  test(tool + ' preserves the bytes of a complete call', async () => {
+    const result = await call(tool, args);
+    assert.equal(result.isError, undefined, answer(result));
+    assert.equal(digest(result), baseline.answers[tool], answer(result));
+  });
+
+  test(tool + ' names missing ' + field, async () => {
+    const incomplete = structuredClone(args);
+    const path = field.split('.');
+    const holder = path.slice(0, -1).reduce((value, key) => value[key], incomplete);
+    if (blank) holder[path.at(-1)] = '';
+    else delete holder[path.at(-1)];
+    const result = await call(tool, incomplete);
+    assert.equal(result.isError, true, answer(result));
+    assert.equal(result.structuredContent, undefined);
+    const lines = answer(result).split('\n');
+    const marker = lines.indexOf('MISSING: ' + label);
+    assert.ok(marker !== -1, answer(result));
+    assert.match(lines[marker + 1], /^Supply \S.*\.$/);
+    assert.doesNotMatch(answer(result), /[\u2013\u2014]/u);
+  });
+}
+
+test('the sweep request for three post demo emails generates and reports three emails', async () => {
+  const args = read('./fixtures/missing-input-sweep-case.json');
+  const text = answer(await call('email_sequence_generator', args));
+  assert.match(text, /^## Emails: 3$/m);
+  assert.equal((text.match(/^### Email \d+:/gm) ?? []).length, 3);
+});
+
+test('a quantified ROI case with no annual price never substitutes one', async () => {
+  const input = { your_solution: 'Fund an ABM campaign', primary_value_driver: 'cost_reduction', annual_value_estimate: 72000 };
+  const text = answer(await call('roi_business_case_builder', input));
+  assert.match(text, /^MISSING: solution price$/m);
+  assert.doesNotMatch(text, /\*\*\d+%\*\* ROI|\$7,200|\$1,080/);
+});

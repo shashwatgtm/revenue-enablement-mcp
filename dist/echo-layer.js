@@ -1,6 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.stakeholderKind = stakeholderKind;
+exports.scheduleBuyerSteps = scheduleBuyerSteps;
+exports.renderScheduleRisk = renderScheduleRisk;
 exports.personaKind = personaKind;
 exports.applyEcho = applyEcho;
 const s = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -303,6 +305,7 @@ function championKit(args, out) {
     }
     return text;
 }
+const SIGNATURE = /\b(?:signature|signing|sign(?:ed)? contract|contract sign(?:ed|ing)|execute (?:the )?contract)\b/i;
 const STEP_RULES = [
     ['questionnaire', /questionnaire|due diligence|vendor (?:risk|onboard)/i, 2, []],
     ['infosec', /security|infosec|penetration|pen test|ciso/i, 4, ['questionnaire']],
@@ -316,7 +319,7 @@ const STEP_RULES = [
 ];
 const CUTS = {
     questionnaire: 'Send the vendor risk questionnaire answers in the first week, and reuse existing certificates instead of writing new answers.',
-    infosec: 'Start the information security review in the same week as the questionnaire, and share the evidence pack up front.',
+    infosec: 'Share the information security evidence pack up front and confirm when review can start.',
     materiality: 'Run the materiality assessment while the security review is still open, using draft findings.',
     compliance: 'Merge the compliance review into the materiality assessment, with one reviewer meeting.',
     test: 'Cut the masked data test to one flow, and start it as soon as the security review clears the environment.',
@@ -324,53 +327,50 @@ const CUTS = {
     procurement: 'Open procurement and vendor registration in parallel with legal, not after it.',
     committee: 'Book the committee date now. It is the fixed point and the other steps work back from it.'
 };
-function mapRisk(args, out) {
-    const closeStr = s(args.target_close_date);
-    const stepsRaw = items(args.known_process_steps);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(closeStr) || !stepsRaw.length)
-        return out;
-    const close = new Date(closeStr + 'T00:00:00Z').getTime();
-    const now = new Date();
-    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    const days = Math.round((close - today) / 86400000);
-    if (!Number.isFinite(days) || days <= 0)
-        return out;
-    const weeks = Math.floor(days / 7);
-    const steps = stepsRaw.map((name, i) => {
+function scheduleBuyerSteps(names) {
+    const steps = names.map((name) => {
         const rule = STEP_RULES.find(r => r[1].test(name));
-        return { i, name, kind: rule[0], dur: rule[2], deps: rule[3], start: 0, end: 0 };
+        const kind = SIGNATURE.test(name) ? 'signature' : rule[0];
+        const step = { name, kind, duration: rule[2], prerequisites: [], start: 0, end: 0 };
+        return { step, dependencies: rule[3] };
     });
-    const kinds = new Set(steps.map(x => x.kind));
-    const finish = (st) => {
-        if (st.end)
-            return st.end;
-        let startAt = 0;
-        const deps = st.kind === 'committee' ? steps.filter(x => x.kind !== 'committee') : steps.filter(x => x !== st && st.deps.includes(x.kind) && kinds.has(x.kind));
-        // A dependency by kind: the latest of the same kind chain; avoid cycles by only taking earlier listed or distinct kinds.
-        for (const d of deps)
-            if (d.kind !== st.kind)
-                startAt = Math.max(startAt, finish(d));
-        st.start = startAt;
-        st.end = startAt + st.dur;
-        return st.end;
+    const ordered = [];
+    const finish = ({ step, dependencies }) => {
+        if (step.end)
+            return;
+        const required = steps.filter(({ step: other }) => {
+            if (other.kind === 'signature')
+                return false;
+            if (step.kind === 'signature')
+                return true;
+            if (step.kind === 'committee')
+                return other.kind !== 'committee';
+            return dependencies.includes(other.kind);
+        });
+        required.forEach(finish);
+        step.prerequisites = required.map(other => other.step);
+        step.start = Math.max(0, ...step.prerequisites.map(other => other.end));
+        step.end = step.start + step.duration;
+        ordered.push(step);
     };
     steps.forEach(finish);
+    return ordered;
+}
+function renderScheduleRisk(closeStr, days, steps) {
+    const weeks = Math.floor(days / 7);
     const total = Math.max(...steps.map(x => x.end));
-    const sequential = steps.reduce((a, x) => a + x.dur, 0);
-    // Critical path: walk back from the latest finishing step.
+    const sequential = steps.reduce((a, x) => a + x.duration, 0);
     const crit = new Set();
     let cur = steps.find(x => x.end === total);
     while (cur) {
-        crit.add(cur.i);
-        const prev = steps.filter(x => x.end === cur.start && x !== cur && x.kind !== cur.kind).sort((a, b) => a.i - b.i)[0];
-        if (!prev)
-            break;
-        cur = prev;
+        crit.add(cur);
+        const start = cur.start;
+        cur = cur.prerequisites.find(x => x.end === start);
     }
     const buffer = 2;
     const level = weeks < total ? 'at risk' : weeks < total + buffer ? 'tight' : weeks < sequential ? 'feasible only in parallel' : 'fits in sequence';
     let run = 0;
-    const noFit = steps.filter(x => { run += x.dur; return run > weeks; });
+    const noFit = steps.filter(x => { run += x.duration; return run > weeks; });
     const plainName = (n) => n.replace(/^the\s+/i, '');
     const lines = ['## Schedule risk against the close date', ''];
     lines.push(`**Verdict: ${level === 'at risk' ? 'the date is at risk' : level === 'tight' ? 'the date is tight' : level === 'feasible only in parallel' ? 'the date holds only if steps run in parallel' : 'the date holds'}.** The close date ${closeStr} leaves ${weeks} weeks from today (${days} calendar days). The buyer's ${steps.length} process steps add up to ${sequential} weeks if they run one after another, and ${total} weeks on the longest chain if every step starts as soon as it can. These step lengths are example defaults, not buyer figures: replace them with the buyer's own.`);
@@ -387,30 +387,31 @@ function mapRisk(args, out) {
     lines.push('| Step | Example weeks | Starts week | Ends week | On the critical path | Fits before the close |');
     lines.push('|------|---------------|-------------|-----------|----------------------|-----------------------|');
     for (const x of steps)
-        lines.push(`| ${upFirst(plainName(x.name))} | ${x.dur} | ${x.start + 1} | ${x.end} | ${crit.has(x.i) ? 'Yes' : 'No'} | ${x.end <= weeks ? 'Yes' : 'No'} |`);
+        lines.push(`| ${upFirst(plainName(x.name))} | ${x.duration} | ${x.start + 1} | ${x.end} | ${crit.has(x) ? 'Yes' : 'No'} | ${x.end <= weeks ? 'Yes' : 'No'} |`);
     lines.push('');
-    const critNames = steps.filter(x => crit.has(x.i)).sort((a, b) => a.start - b.start).map(x => plainName(x.name));
+    const critNames = steps.filter(x => crit.has(x)).map(x => plainName(x.name));
     lines.push(`**Critical path:** ${critNames.join(', then ')}. Any delay on these moves the close date.`);
     if (level === 'at risk' || level === 'tight' || level === 'feasible only in parallel') {
         lines.push('');
         if (noFit.length && weeks < sequential)
-            lines.push(`**Steps that no longer fit if they run in the order given:** ${noFit.map(x => plainName(x.name)).join(', ')}.`);
+            lines.push(`**Steps that no longer fit if they run in sequence:** ${noFit.map(x => plainName(x.name)).join(', ')}.`);
         lines.push('');
         lines.push(level === 'feasible only in parallel' ? '**Run in parallel:**' : '**What to cut or run in parallel:**');
-        const ordered = [...steps].sort((a, b) => (crit.has(b.i) ? 1 : 0) - (crit.has(a.i) ? 1 : 0) || a.start - b.start);
-        for (const x of ordered) {
-            const c = CUTS[x.kind];
-            if (c)
-                lines.push(`- ${plainName(x.name)}: ${c}`);
+        for (const step of steps) {
+            const cut = step.kind === 'test' && !/\bmasked\b/i.test(step.name)
+                ? 'Keep the pilot or test to one agreed workflow. Confirm that its prerequisites have cleared before it starts.'
+                : CUTS[step.kind];
+            if (cut)
+                lines.push(`- ${plainName(step.name)}: ${cut}`);
         }
         if (level !== 'feasible only in parallel') {
             lines.push('');
             lines.push(`If the buyer cannot shorten these, move the close date by about ${Math.max(total - weeks, 1)} weeks, or ask the buyer to confirm which steps can be waived for this scope.`);
         }
         lines.push('');
-        lines.push('**Start now:** the questionnaire, the security review and the committee date request, in the same week.');
+        lines.push(`**Start with:** ${steps.filter(x => !x.prerequisites.length).map(x => plainName(x.name)).join(', ')}. Confirm the timing and owners with the buyer.`);
     }
-    return insertBeforeHeading(out, /\n## Key Stakeholders/, lines.join('\n'));
+    return lines.join('\n');
 }
 // ---------------------------------------------------------------------------------------------------------------
 // Row 5: pricing_negotiation_guide, competitor_pricing
@@ -821,7 +822,6 @@ function applyEcho(name, args, out) {
     try {
         switch (name) {
             case 'champion_enablement_kit': return championKit(args, out);
-            case 'mutual_action_plan_generator': return mapRisk(args, out);
             case 'pricing_negotiation_guide': return pricing(args, out);
             case 'email_sequence_generator': return emailSequence(args, out);
             case 'proposal_section_writer': return proposal(args, out);

@@ -69,7 +69,9 @@ test("the MAP counts calendar days from the dates, and a comma list of requireme
     known_requirements: "connect the right people to the right systems securely, enforce least privilege with the least friction, achieve compliance faster, and bring AI agents into the identity fabric so they can be governed" });
   assert.match(t, /: 67 working days|\b6[0-9] calendar days/);
   const m = t.match(/(\d+) calendar days/);
-  const days = Math.round((Date.parse(close + "T00:00:00Z") - Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) / 86400000);
+  const target = new Date(close + "T00:00:00Z");
+  const weekendOffset = { 0: 2, 6: 1 }[target.getUTCDay()] || 0;
+  const days = Math.round((target.getTime() - Date.parse(new Date().toISOString().slice(0, 10) + "T00:00:00Z")) / 86400000) - weekendOffset;
   assert.equal(Number(m[1]), days);
   assert.match(t, /Each of the 4 things you listed/);
   const rows = t.split("\n").filter((l) => /^\| (?:Connect the right people|Enforce least privilege|Achieve compliance|Bring AI agents)/.test(l));

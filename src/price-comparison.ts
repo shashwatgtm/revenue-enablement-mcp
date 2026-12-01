@@ -15,20 +15,55 @@ const QUOTE_PRICE = new RegExp(
 const NON_DEAL_PRICE = /\b(?:catalogu?e|rate card|list pric(?:e|ing)|price (?:sheet|list)|(?:sample|example|illustrative|indicative|hypothetical) (?:quote|pric(?:e|ing)|rate|proposal|estimate)|(?:as|for) (?:an? )?(?:example|illustration|demonstration)|(?:for|on) (?:an? |the )?(?:another|different|previous|prior) (?:deal|account|project|renewal|contract))\b/i;
 const NON_DEAL_REFERENCE = /^(?:that|this|it|(?:that|this|the) (?:amount|price|quote|figure))\s+(?:is|was|comes? from|came from|appears? in)\b/i;
 const ILLUSTRATIVE_REFERENCE = /\b(?:(?:just |only )?(?:an? (?:illustration|example|sample)|illustrative|hypothetical|indicative only))\b/i;
+const STALE_QUOTE = /\b(?:expired|lapsed|withdrawn|withdrew|rescinded|retracted|revoked|superseded|(?:quote|offer|price) (?:was |has been )?replaced|no longer (?:valid|current|available|honou?red)|out of date)\b/i;
+const HISTORICAL_QUOTE = /\b(?:last (?:week|month|quarter|year)|\d+ (?:days?|weeks?|months?|quarters?|years?) ago|(?:old|prior|previous|historical) (?:rival |competitor )?(?:quote|price|offer))\b/i;
+const RECONFIRMED_QUOTE = /\b(?:(?:still|remains?) (?:valid|current|in effect|open)|(?:reconfirmed|extended|renewed) (?:it|the (?:quote|offer|price))|valid (?:until|through) \d{4}-\d{2}-\d{2})\b/i;
+const QUOTE_FOLLOW_UP = /^(?:(?:but|however|since then)\b[,]?\s*)?(?:it\b|(?:(?:the|this|that|same|their) (?:quote|offer|price|amount|rate))\b|(?:they|the (?:rival|competitor|incumbent|vendor|supplier))\s+(?:have\s+|has\s+|since\s+)*(?:withdrew|withdrawn|rescinded|retracted|revoked|superseded|replaced|reconfirmed|extended|renewed)\b)/i;
+
+function quoteNotes(text: string): string[] {
+  return splitTopLevel(text, /[;\n]/).flatMap(sentences);
+}
+
+function staleQuote(evidence: string[]): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  const isExpired = (text: string) => {
+    const deadline = text.match(/\b(?:valid (?:until|through)|expires on) (\d{4}-\d{2}-\d{2})\b/i)?.[1];
+    return Boolean(deadline && deadline < today) || readSignal(text, STALE_QUOTE).matched.length > 0;
+  };
+  return evidence.some(isExpired)
+    || (evidence.some(text => HISTORICAL_QUOTE.test(text))
+      && !evidence.some(text => readSignal(text, RECONFIRMED_QUOTE).state === 'affirmed'));
+}
 
 export function rivalQuoteFromLeverage(value: unknown): string {
   if (typeof value !== 'string') return '';
   // A denial elsewhere in the notes makes an otherwise priced quote ambiguous.
   if (readSignal(value, QUOTE).state !== 'affirmed') return '';
-  const notes = splitTopLevel(value, /[;\n]/).flatMap(sentences);
+  const notes = quoteNotes(value);
   if (notes.some(text => NON_DEAL_REFERENCE.test(text) && (NON_DEAL_PRICE.test(text) || ILLUSTRATIVE_REFERENCE.test(text)))) return '';
-  const quotes = notes.filter(text =>
-    QUOTE_PRICE.test(text) && !text.includes('?') && !uncertainty.test(text) && !NON_DEAL_PRICE.test(text)
-    && readSignal(text, QUOTE).state === 'affirmed');
+  const quotes: string[] = [];
+  // A status-only note refers to the nearest preceding quote. A later priced
+  // quote starts its own evidence and cannot revive the preceding quote.
+  let followUps: string[] = [];
+  for (const note of notes.reverse()) {
+    if (!QUOTE_PRICE.test(note)) {
+      if (QUOTE_FOLLOW_UP.test(note)) followUps.push(note);
+      continue;
+    }
+    if (!note.includes('?') && !uncertainty.test(note) && !NON_DEAL_PRICE.test(note)
+        && readSignal(note, QUOTE).state === 'affirmed' && !staleQuote([note, ...followUps])) quotes.push(note);
+    followUps = [];
+  }
   // Keep discovery attached to one quote. With several amounts, this field
   // cannot reliably distinguish prices, comparison budgets or cost components.
   if (quotes.some(quote => quote.match(new RegExp(QUOTED_AMOUNT.source, 'gi'))?.length !== 1)) return '';
   return quotes.length === 1 ? quotes[0] : '';
+}
+
+export function currentCompetitorPrice(value: string): string {
+  // Dedicated fields may contain a bare amount or comparison. If the seller
+  // marks that evidence stale, hold it until they supply a current quote.
+  return staleQuote(quoteNotes(value)) ? '' : value;
 }
 
 type Direction = 'lower' | 'higher' | 'unclear';

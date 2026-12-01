@@ -83,7 +83,8 @@ Tool names and input formats were checked against `tools/list` of revenue-enable
 |---|---|---|---|
 | `deal_name` | Yes | string | Deal/opportunity name |
 | `deal_stage` | Yes | one of: `prospecting`, `discovery`, `demo`, `proposal`, `negotiation`, `closing`, `stuck` | Current deal stage |
-| `deal_value` | No | number (0 or more) | Deal value in dollars |
+| `deal_value` | No | number (0 or more) | Deal value in ordinary units of the supplied currency |
+| `currency` | No | `INR`, `USD`, `GBP`, `EUR`, `SGD`, `AED` | Deal currency. If omitted, the coach looks for the currency in the deal notes and labels the amount when no currency can be identified. |
 | `days_in_stage` | No | number (0 or more) | Days the deal has been in current stage |
 | `champion_status` | No | one of: `no_champion`, `potential_champion`, `confirmed_champion`, `multi_threaded` | Champion identification status |
 | `economic_buyer` | No | string | Economic buyer name and engagement level |

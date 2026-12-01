@@ -10,10 +10,18 @@ const text_signals_ts_1 = require("./text-signals.js");
 exports.QUOTED_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY))\s*\d|\b\d[\d,.]*\s*(?:cents?|pence|dollars?|euros?|pounds?|rupees?)\b/i;
 const RIVAL = /\b(?:competitor|rival|incumbent|alternative vendor|another (?:vendor|supplier|provider))\b/i;
 const QUOTE = /\bquote[sd]?\b/i;
+const QUOTE_LABEL = String.raw `(?:(?:signed|written|current|annual|yearly|monthly)\s+)*quote`;
+const NAMED_VENDOR = String.raw `[\p{L}\p{N}][\p{L}\p{N}.&'’-]*(?:\s+[\p{L}\p{N}][\p{L}\p{N}.&'’-]*){0,4}`;
+const QUOTE_PRICE = new RegExp(String.raw `(?:${RIVAL.source}(?:['’]s)?\s+(?:${QUOTE_LABEL}(?:\s+from\s+${NAMED_VENDOR})?\s*(?::|\s(?:of|at|for|was|is))\s*|quoted\s+)|${QUOTE_LABEL}\s+from\s+(?:the\s+)?${RIVAL.source}\s+(?:of|at|for|was|is)\s+)(?:${exports.QUOTED_AMOUNT.source})`, 'iu');
 function rivalQuoteFromLeverage(value) {
     if (typeof value !== 'string')
         return '';
-    const quotes = (0, dealtext_ts_1.splitTopLevel)(value, /[;\n]/).flatMap(dealtext_ts_1.sentences).filter(text => RIVAL.test(text) && exports.QUOTED_AMOUNT.test(text) && !text.includes('?') && (0, text_signals_ts_1.readSignal)(text, QUOTE).state === 'affirmed');
+    const quotes = (0, dealtext_ts_1.splitTopLevel)(value, /[;\n]/).flatMap(dealtext_ts_1.sentences).filter(text => QUOTE_PRICE.test(text) && !text.includes('?') && !uncertainty.test(text)
+        && (0, text_signals_ts_1.readSignal)(text, QUOTE).state === 'affirmed');
+    // Keep discovery attached to one quote. With several amounts, this field
+    // cannot reliably distinguish prices, comparison budgets or cost components.
+    if (quotes.some(quote => quote.match(new RegExp(exports.QUOTED_AMOUNT.source, 'gi'))?.length !== 1))
+        return '';
     return quotes.length === 1 ? quotes[0] : '';
 }
 const unknown = () => ({ direction: 'unclear', percent: null, annualGap: null });

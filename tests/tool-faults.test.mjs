@@ -115,6 +115,28 @@ test('negotiation leaves the rival quote missing when only the buyer budget is g
   assert.doesNotMatch(text, /On the quote you shared|a gap of \d+%/);
 });
 
+test('negotiation does not assign our renewal budget to a rival quote', async () => {
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The buyer received the rival quote during a meeting about our $48,000 renewal budget.',
+  });
+  assert.match(text, /No competitor price was given/);
+  assert.doesNotMatch(text, /On the quote you shared/);
+});
+
+test('negotiation asks which quote to compare when buyer leverage describes two rival quotes', async () => {
+  for (const buyer_leverage of [
+    'The buyer received one rival quote at $30,000 and another rival quote at $42,000.',
+    'The rival quoted $30,000; another vendor quoted $42,000.',
+  ]) {
+    const text = await answer('pricing_negotiation_guide', {
+      scenario: 'competitor_pricing', your_solution: product, buyer_leverage,
+    });
+    assert.match(text, /No competitor price was given/);
+    assert.doesNotMatch(text, /On the quote you shared/);
+  }
+});
+
 const map = {
   deal_name: 'Northstar India rollout', your_solution: product,
   current_stage: 'evaluation', target_close_date: '2026-12-18',

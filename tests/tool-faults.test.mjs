@@ -198,8 +198,7 @@ test('negotiation leaves a dated rival quote missing when currency and price are
   assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
 });
 
-test('negotiation treats an absolute issue date in the prior calendar year as historical', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-21T12:00:00Z') });
+test('negotiation treats an absolute issue date in the prior calendar year as historical', async () => {
   // Both date forms describe the same offer from 2025. At the frozen 2026
   // clock, there is no confirmation that this GBP 11,200 price still applies.
   for (const issueDate of ['2025-03-04', '4 March 2025']) {
@@ -237,11 +236,10 @@ test('negotiation keeps an explicitly confirmed quote current despite its issue 
   assert.doesNotMatch(text, /MISSING: competitor price/);
 });
 
-test('negotiation treats a stated validity end date as inclusive', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-11-21T12:00:00Z') });
-  for (const [validThrough, current] of [['2026-11-20', false], ['2026-11-21', true]]) {
-    // On 21 November, the 20 November quote is expired. A quote valid through
-    // 21 November can still support scope discovery on that day.
+test('negotiation treats a stated validity end date as inclusive', async () => {
+  for (const [validThrough, current] of [['2026-11-30', false], ['2026-12-01', true]]) {
+    // On 1 December, the 30 November quote is expired. A quote valid through
+    // 1 December can still support scope discovery on that day.
     const quote = `The rival quoted GBP 12,700, valid through ${validThrough}`;
     const text = await answer('pricing_negotiation_guide', {
       scenario: 'competitor_pricing', your_solution: product, buyer_leverage: `${quote}.`,

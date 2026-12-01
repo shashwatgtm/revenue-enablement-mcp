@@ -1,9 +1,10 @@
 import {buildHandoff, ROLES, getRole, setRole, roleLine, GEMINI_URL} from './handoff.mjs';
+const __hxM={"prefix":"/tools/revenue-enablement","old":"https://revenue-enablement.gtmhelix.com","alpha":false,"map":{"":"/","account-plan-builder/":"/tools/account-plan-builder/","deal-strategy-coach/":"/tools/deal-strategy-coach/","discovery-question-bank/":"/tools/discovery-question-bank/","roi-business-case-builder/":"/tools/roi-business-case-builder/","mutual-action-plan-generator/":"/tools/mutual-action-plan-generator/","win-loss-analyzer/":"/tools/win-loss-analyzer/","proposal-section-writer/":"/tools/proposal-section-writer/","email-sequence-generator/":"/tools/email-sequence-generator/","demo-script-builder/":"/tools/demo-script-builder/","pricing-negotiation-guide/":"/tools/pricing-negotiation-guide/","champion-enablement-kit/":"/tools/champion-enablement-kit/","competitive-trap-setter/":"/tools/competitive-trap-setter/","docs/":"/docs/"}};const __hxIn=location.pathname===__hxM.prefix||location.pathname.startsWith(__hxM.prefix+'/');const __hxV=p=>{if(!__hxIn)return p;let r=p.slice(__hxM.prefix.length+1).replace(/index\.html$/,'');return __hxM.map[r]??__hxM.map[r+'/']??p};
 
 const excluded = path => /^\/(?:assistant|ai-trendwatch|lets-get-started|contact|contact-us|forms?|thank-you|thanks|error|404|500)(?:[/.]|$)/i.test(path) || /\/(?:thank-you|subscribed|success|error)(?:\/|$)/i.test(path);
 const reportInputs = document.getElementById('helix-result-inputs');
-const alphaPage = Boolean(reportInputs) || /^https:\/\/gtmalpha\.gtmhelix\.com(?:\/|$)/.test(document.querySelector('link[rel="canonical"]')?.href || location.href);
-const path = location.pathname.replace(/\/index\.html$/, '/').replace(alphaPage ? /^\/(consultation|integration)(?:\.html|\/)?$/ : /$^/, '/$1');
+const alphaPage = Boolean(reportInputs) || (__hxIn && __hxM.alpha) || /^https:\/\/gtmalpha\.gtmhelix\.com(?:\/|$)/.test(document.querySelector('link[rel="canonical"]')?.href || location.href);
+const path = __hxV(location.pathname).replace(/\/index\.html$/, '/').replace(alphaPage ? /^\/(consultation|integration)(?:\.html|\/)?$/ : /$^/, '/$1');
 const toolPath = /^\/tools\/[^/]+\/?$/.test(path) || (alphaPage && (path === '/consultation' || Boolean(reportInputs)));
 if (!document.getElementById('helix-assistant-launcher') && !excluded(path) && (toolPath || !document.querySelector('main form:not([role="search"])'))) {
  const node=(tag,text='',attrs={})=>{const el=document.createElement(tag);el.textContent=text;for(const [k,v]of Object.entries(attrs))el.setAttribute(k,v);return el;};
@@ -22,17 +23,17 @@ if (!document.getElementById('helix-assistant-launcher') && !excluded(path) && (
  const privacy=node('details','',{class:'privacy'});privacy.append(node('summary','Privacy and prompt'),node('p','Your role and question stay only in this page’s memory. Opening ChatGPT sends the prompt in the link URL to OpenAI; Send starts the conversation. You can copy it instead.',{class:'note'}));
  const prompt=node('textarea','',{id:'helix-prompt',readonly:'',rows:'5','aria-label':'Prepared prompt'});const manualOpen=node('a','',{class:'text-link',target:'_blank',rel:'noopener noreferrer'});manualOpen.hidden=true;privacy.append(prompt,manualOpen);const privacyText=privacy.querySelector('p');
  const status=node('p','',{role:'status','aria-live':'polite',class:'status'}),shortened=node('p','Your question was shortened for the link. Add remaining detail in ChatGPT.',{class:'note'});shortened.hidden=true;
- const usp=node('p','',{class:'note usp'}),findTool=node('a','Find the right tool',{href:'https://tools.gtmhelix.com/tools/',class:'primary find-tool'});
+ const usp=node('p','',{class:'note usp'}),findTool=node('a','Find the right tool',{href:'https://gtmhelix.com/tools/all/',class:'primary find-tool'});
  const extras=node('div','',{class:'extras'});extras.append(copy,privacy);footer.append(usp,findTool,link,consult,listing,next,node('p','In ChatGPT, check the assumptions before acting on the recommendation.',{class:'note answer-note'}),gemini,extras,status,shortened);consult.hidden=true;
  panel.append(header,body,footer);
  const launcher=node('button','Ask Helix',{type:'button',class:'launcher','aria-controls':'helix-panel','aria-expanded':'false','aria-haspopup':'dialog'}),row=node('div','',{class:'launcher-row'});row.append(launcher);root.append(panel,row);
- const general=[['Size a market','https://icp-intelligence.gtmhelix.com/tools/tam-sam-som-calculator/'],['Sharpen positioning','https://impact.gtmhelix.com/tools/impact-full-audit/'],['Check product-market fit','https://craft-gtm.gtmhelix.com/tools/pmf-scorecard/'],['Plan a renewal','https://craft-gtm.gtmhelix.com/tools/retention-playbook/']];
+ const general=[['Size a market','https://gtmhelix.com/tools/icp-intelligence/tam-sam-som-calculator/'],['Sharpen positioning','https://gtmhelix.com/tools/impact/impact-full-audit/'],['Check product-market fit','https://gtmhelix.com/tools/craft-gtm/pmf-scorecard/'],['Plan a renewal','https://gtmhelix.com/tools/craft-gtm/retention-playbook/']];
  const questionsByMode={};
  let mode='A',tool=null,sites={},selectedSite=null,app='Claude',sectionVisible=false,current,ready=false;
  let origin=location.origin;
  try{const canonical=new URL(document.querySelector('link[rel="canonical"]')?.href);if(/(^|\.)gtmhelix\.com$/.test(canonical.hostname))origin=canonical.origin;}catch{}
- if(reportInputs)origin='https://gtmalpha.gtmhelix.com';
- const pageURL=reportInputs?origin+'/consultation':origin+path;
+ if(reportInputs)origin='https://gtmalpha.gtmhelix.com';if(__hxIn)origin=__hxM.old;
+ const pageURL=__hxIn?location.origin+location.pathname.replace(/index\.html$/,''):reportInputs?origin+'/consultation':origin+path;
  const form=document.querySelector('form.hx-form,form#gtmForm');
  let result=form?.helixResult||null;
  if(reportInputs){try{result={inputs:JSON.parse(reportInputs.textContent),text:document.querySelector('[data-helix-report]')?.innerText||''};}catch{}}

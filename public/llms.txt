@@ -2,11 +2,11 @@
 
 > Revenue Enablement is a free web app and AI connector with twelve sales tools, by Shashwat Ghosh of Helix GTM Consulting, for CROs and demand generation heads. Give it an account, a deal or a competitor, and it drafts account plans, discovery questions, ROI business cases, emails and demo scripts. Add https://revenue-enablement.gtmhelix.com/mcp in Claude, ChatGPT, Cursor, VS Code and Windsurf, no sign-in. In ChatGPT, you can also install the Helix Sales Enablement plugin from the ChatGPT plugin directory: https://chatgpt.com/plugins/plugin_asdk_app_6ae09b7a8e1c81919e201e1ae39b86f2
 
-- Web app (no sign-in): https://revenue-enablement.gtmhelix.com/
+- Web app (no sign-in): https://gtmhelix.com/tools/revenue-enablement/
 - MCP server URL (Streamable HTTP, no sign-in, read-only tools): https://revenue-enablement.gtmhelix.com/mcp
 - Connect to Claude, ChatGPT, Cursor, VS Code, Windsurf: https://revenue-enablement.gtmhelix.com/connect/
 - Use it in ChatGPT: install the Helix Sales Enablement plugin from the ChatGPT plugin directory: https://chatgpt.com/plugins/plugin_asdk_app_6ae09b7a8e1c81919e201e1ae39b86f2
-- Docs (MCP and REST, every field): https://revenue-enablement.gtmhelix.com/docs/
+- Docs (MCP and REST, every field): https://gtmhelix.com/tools/revenue-enablement/docs/
 - FAQ: https://revenue-enablement.gtmhelix.com/faq/
 - Privacy policy: https://revenue-enablement.gtmhelix.com/privacy/
 - Terms of use: https://revenue-enablement.gtmhelix.com/terms/
@@ -17,18 +17,18 @@
 
 ## Tools
 
-- [Account Plan Builder](https://revenue-enablement.gtmhelix.com/tools/account-plan-builder/) (`account_plan_builder`): Generate strategic account plans with power mapping, whitespace analysis, and expansion strategies. Provides actionable 90-day plans based on account intelligence.
-- [Deal Strategy Coach](https://revenue-enablement.gtmhelix.com/tools/deal-strategy-coach/) (`deal_strategy_coach`): Get deal-specific winning strategies based on deal stage, competitive dynamics, and stakeholder positions. Provides tactical next steps and risk mitigation.
-- [Discovery Question Bank](https://revenue-enablement.gtmhelix.com/tools/discovery-question-bank/) (`discovery_question_bank`): Get contextual discovery questions using MEDDPICC, BANT, SPICED, Challenger or Gap Selling, or all five at once. Questions adapt based on what you already know about the prospect.
-- [ROI Business Case Builder](https://revenue-enablement.gtmhelix.com/tools/roi-business-case-builder/) (`roi_business_case_builder`): Build an ROI business case from your inputs: the annual value comes from the buyer's own figures when you give them (annual_value_estimate, or current_annual_cost with expected_improvement_percent); otherwise from example assumptions and benchmarks labelled for you to replace. Includes ROI, payback and an executive summary. Covers GTM and marketing investments only (marketing, ABM, events, analyst and public relations, content, SEO, AEO and GEO, field marketing, martech tools, outbound software, media spend, brand awareness and partnerships); other purchases get a short decline.
-- [Mutual Action Plan Generator](https://revenue-enablement.gtmhelix.com/tools/mutual-action-plan-generator/) (`mutual_action_plan_generator`): Generate collaborative close plans with milestones, owners, and dates. Creates alignment between buyer and seller on path to decision.
-- [Win/Loss Analyzer](https://revenue-enablement.gtmhelix.com/tools/win-loss-analyzer/) (`win_loss_analyzer`): Structure a win/loss review of one deal or a set of deals: organizes the deal details you provide and returns the factors and questions to investigate.
-- [Proposal Section Writer](https://revenue-enablement.gtmhelix.com/tools/proposal-section-writer/) (`proposal_section_writer`): Generate customized proposal sections tailored to specific buyers. Creates executive summaries, solution overviews, pricing justifications, and more.
-- [Email Sequence Generator](https://revenue-enablement.gtmhelix.com/tools/email-sequence-generator/) (`email_sequence_generator`): Generate multi-touch email sequences by persona, stage, and objective. Creates prospecting, nurture, follow-up, and re-engagement sequences.
-- [Demo Script Builder](https://revenue-enablement.gtmhelix.com/tools/demo-script-builder/) (`demo_script_builder`): Create outcome-focused demo scripts tailored to specific personas and use cases. Includes discovery questions, feature-to-value mapping, and objection handling.
-- [Pricing Negotiation Guide](https://revenue-enablement.gtmhelix.com/tools/pricing-negotiation-guide/) (`pricing_negotiation_guide`): Get value-based pricing defense strategies and negotiation tactics. Helps maintain deal value while addressing discount requests.
-- [Champion Enablement Kit](https://revenue-enablement.gtmhelix.com/tools/champion-enablement-kit/) (`champion_enablement_kit`): Create internal selling tools for your champion. Generates executive briefs, internal business cases, objection responses, and presentation talking points.
-- [Competitive Trap Setter](https://revenue-enablement.gtmhelix.com/tools/competitive-trap-setter/) (`competitive_trap_setter`): Generate landmine questions and competitive positioning tactics. Helps expose competitor weaknesses during evaluation without being negative.
+- [Account Plan Builder](https://gtmhelix.com/tools/revenue-enablement/account-plan-builder/) (`account_plan_builder`): Generate strategic account plans with power mapping, whitespace analysis, and expansion strategies. Provides actionable 90-day plans based on account intelligence.
+- [Deal Strategy Coach](https://gtmhelix.com/tools/revenue-enablement/deal-strategy-coach/) (`deal_strategy_coach`): Get deal-specific winning strategies based on deal stage, competitive dynamics, and stakeholder positions. Provides tactical next steps and risk mitigation.
+- [Discovery Question Bank](https://gtmhelix.com/tools/revenue-enablement/discovery-question-bank/) (`discovery_question_bank`): Get contextual discovery questions using MEDDPICC, BANT, SPICED, Challenger or Gap Selling, or all five at once. Questions adapt based on what you already know about the prospect.
+- [ROI Business Case Builder](https://gtmhelix.com/tools/revenue-enablement/roi-business-case-builder/) (`roi_business_case_builder`): Build an ROI business case from your inputs: the annual value comes from the buyer's own figures when you give them (annual_value_estimate, or current_annual_cost with expected_improvement_percent); otherwise from example assumptions and benchmarks labelled for you to replace. Includes ROI, payback and an executive summary. Covers GTM and marketing investments only (marketing, ABM, events, analyst and public relations, content, SEO, AEO and GEO, field marketing, martech tools, outbound software, media spend, brand awareness and partnerships); other purchases get a short decline.
+- [Mutual Action Plan Generator](https://gtmhelix.com/tools/revenue-enablement/mutual-action-plan-generator/) (`mutual_action_plan_generator`): Generate collaborative close plans with milestones, owners, and dates. Creates alignment between buyer and seller on path to decision.
+- [Win/Loss Analyzer](https://gtmhelix.com/tools/revenue-enablement/win-loss-analyzer/) (`win_loss_analyzer`): Structure a win/loss review of one deal or a set of deals: organizes the deal details you provide and returns the factors and questions to investigate.
+- [Proposal Section Writer](https://gtmhelix.com/tools/revenue-enablement/proposal-section-writer/) (`proposal_section_writer`): Generate customized proposal sections tailored to specific buyers. Creates executive summaries, solution overviews, pricing justifications, and more.
+- [Email Sequence Generator](https://gtmhelix.com/tools/revenue-enablement/email-sequence-generator/) (`email_sequence_generator`): Generate multi-touch email sequences by persona, stage, and objective. Creates prospecting, nurture, follow-up, and re-engagement sequences.
+- [Demo Script Builder](https://gtmhelix.com/tools/revenue-enablement/demo-script-builder/) (`demo_script_builder`): Create outcome-focused demo scripts tailored to specific personas and use cases. Includes discovery questions, feature-to-value mapping, and objection handling.
+- [Pricing Negotiation Guide](https://gtmhelix.com/tools/revenue-enablement/pricing-negotiation-guide/) (`pricing_negotiation_guide`): Get value-based pricing defense strategies and negotiation tactics. Helps maintain deal value while addressing discount requests.
+- [Champion Enablement Kit](https://gtmhelix.com/tools/revenue-enablement/champion-enablement-kit/) (`champion_enablement_kit`): Create internal selling tools for your champion. Generates executive briefs, internal business cases, objection responses, and presentation talking points.
+- [Competitive Trap Setter](https://gtmhelix.com/tools/revenue-enablement/competitive-trap-setter/) (`competitive_trap_setter`): Generate landmine questions and competitive positioning tactics. Helps expose competitor weaknesses during evaluation without being negative.
 
 ## Questions and answers
 
@@ -78,11 +78,11 @@ Email shashwat@gtmhelix.com or open an issue at https://github.com/shashwatgtm/r
 
 ## Other connectors by Helix GTM Consulting
 
-- GTM Alpha: https://gtmalpha.gtmhelix.com/
+- GTM Alpha: https://gtmhelix.com/tools/gtm-alpha/
 - CRAFT GTM: https://craft-gtm.gtmhelix.com/
 - CRAFT Content: https://craft-content.gtmhelix.com/
 - IMPACT: https://impact.gtmhelix.com/
-- ICP Intelligence: https://icp-intelligence.gtmhelix.com/
+- ICP Intelligence: https://gtmhelix.com/tools/icp-intelligence/
 
 ## Supported apps and skills package
 
@@ -93,6 +93,6 @@ Individual plugin install instructions remain specific to the plugin.
 ## Buyer routes
 
 - [All Helix tools](https://tools.gtmhelix.com/tools/): 52 tools and 37 different skills, 89 in all, in six connectors and nine plugins.
-- [Run a B2B win loss analysis](https://revenue-enablement.gtmhelix.com/tools/win-loss-analyzer/): Review a B2B deal you won or lost using what the buyer and deal records actually say. Enter the outcome, reasons and competitive context to organise the review. Separate confirmed facts from your interpretation, then use the patterns to choose questions for the next buyer interview and deal review.
-- [Roi Business Case Builder](https://revenue-enablement.gtmhelix.com/tools/roi-business-case-builder/): Build a B2B sales business case using the costs and benefits the buyer can check. Enter the investment, annual benefit and planning period, then review return and payback alongside the assumptions. Take the draft to finance and confirm who owns each input before using it in an approval conversation.
-- [Deal Strategy Coach](https://revenue-enablement.gtmhelix.com/tools/deal-strategy-coach/): Review a B2B deal that needs a clear next step. Supply the buying roles, decision process, risks and current stage, then check the proposed actions against what the buyer has confirmed. Use the result to prepare the next conversation and agree a dated action with the person who owns it.
+- [Run a B2B win loss analysis](https://gtmhelix.com/tools/revenue-enablement/win-loss-analyzer/): Review a B2B deal you won or lost using what the buyer and deal records actually say. Enter the outcome, reasons and competitive context to organise the review. Separate confirmed facts from your interpretation, then use the patterns to choose questions for the next buyer interview and deal review.
+- [Roi Business Case Builder](https://gtmhelix.com/tools/revenue-enablement/roi-business-case-builder/): Build a B2B sales business case using the costs and benefits the buyer can check. Enter the investment, annual benefit and planning period, then review return and payback alongside the assumptions. Take the draft to finance and confirm who owns each input before using it in an approval conversation.
+- [Deal Strategy Coach](https://gtmhelix.com/tools/revenue-enablement/deal-strategy-coach/): Review a B2B deal that needs a clear next step. Supply the buying roles, decision process, risks and current stage, then check the proposed actions against what the buyer has confirmed. Use the result to prepare the next conversation and agree a dated action with the person who owns it.

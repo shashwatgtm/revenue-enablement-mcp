@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { after, before, mock, test } from 'node:test';
 import { answerText, assertAnswerRules, assertBooking, blockNetwork, call, contractDigests, fixture, rpc } from './helpers/field-evals.mjs';
 
 const sectors = fixture('field-eval-cases.json');
 const snapshot = fixture('field-eval-contract.json');
+const liveTools = JSON.parse(readFileSync(new URL('../docs/live-tools-list-20261201.json', import.meta.url), 'utf8')).result.tools;
+const liveCoach = liveTools.find(tool => tool.name === 'deal_strategy_coach');
 const samples = new Map(fixture('round5-reader-cases.json').map(({tool, args}) => [tool, args]));
 const edgeTool = 'roi_business_case_builder';
 const edgeField = 'your_solution';
@@ -36,10 +39,10 @@ after(() => {
   verifyOffline();
 });
 
-test('listed names, descriptions and complete schemas match the base commit', async () => {
+test('listed names, descriptions and schemas match the baseline and the live deal coach', async () => {
   const {tools} = await rpc('tools/list');
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.deepEqual(contractDigests(tools), snapshot.tools, snapshot.base);
+  assert.deepEqual(contractDigests(tools), {...snapshot.tools, ...contractDigests([liveCoach])}, snapshot.base);
   assert.deepEqual([...samples.keys()].sort(), tools.map(tool => tool.name).sort());
 });
 

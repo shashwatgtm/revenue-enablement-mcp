@@ -43,7 +43,7 @@ function clauses(text: string, split: (s: string) => string[]): string[] {
 }
 
 // Explicit availability and review durations outrank illustrative phase spacing.
-function constrainedPlan(deal: string, target: string, notes: string, requirement: string, blockers: string): string | null {
+function constrainedPlan(deal: string, requestedClose: string, workingClose: string, notes: string, requirement: string, blockers: string): string | null {
   const clauses = `${notes}; ${requirement}; ${blockers}`.replace(/\\([.!?])/g, '$1').split(/[;\n]|(?<=[.!?])\s+/).map(x => x.trim()).filter(Boolean);
   const constraints: Array<{step: string; date: string; days: number | null; business: boolean; end: string | null; note: string}> = [];
   for (const clause of clauses) {
@@ -62,14 +62,17 @@ function constrainedPlan(deal: string, target: string, notes: string, requiremen
   const unresolvedTiming = clauses.filter(clause =>
     /\b(?:starts?|begins?|available|availability|cannot start|can't start|can not start)\b.{0,35}\b(?:after|before|from|on|until)\s+(?:(?:\d{1,4}[-/ ]|(?:next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month|january|february|march|april|may|june|july|august|september|october|november|december)))/i.test(clause)
     && !constraints.some(c => c.note === clause));
+  const closeDates = requestedClose === workingClose
+    ? `Requested close: ${requestedClose}.`
+    : `Requested close: ${requestedClose}.\n\nProposed working close: ${workingClose}. The requested close falls on a weekend.`;
   if (unresolvedTiming.length) return `# Mutual Action Plan: ${deal}
 
 ## Schedule held for the buyer's constraints
-Requested close: ${target}. The buyer supplied timing that this tool cannot safely turn into a complete date. Confirm the year, earliest start and duration with the review owner before assigning milestones. No close feasibility or review completion date is established.
+${closeDates} The buyer supplied timing that this tool cannot safely turn into a complete date. Confirm the year, earliest start and duration with the review owner before assigning milestones. No close feasibility or review completion date is established.
 
 Timing supplied, preserved in your words:
 ${unresolvedTiming.map(c => `- ${quoted(c)}.`).join('\n')}
-${constraints.length ? `\nOther dated constraints supplied:\n${constraints.map(c => `- ${c.step}: no earlier than ${c.date}; ${c.end ? `earliest completion ${c.end}` : 'completion not established without a duration'}.`).join('\n')}\n` : ''}
+${constraints.length ? `\nOther dated constraints supplied:\n${constraints.map(c => `- ${c.step}: no earlier than ${c.date}; ${c.end ? `earliest completion ${c.end}` : 'duration and earliest completion are MISSING'}.`).join('\n')}\n` : ''}
 ## Buyer process and evidence
 ${notes ? `Process supplied: ${quoted(notes)}.` : 'No process supplied.'}
 ${requirement ? `Requirements supplied: ${quoted(requirement)}.` : 'No requirements supplied.'}
@@ -82,15 +85,29 @@ ${blockers ? `Blockers supplied: ${quoted(blockers)}.` : 'No additional blockers
 
 No step is instructed to start now when the buyer has supplied a later or unresolved availability date. This is a constraint review, not an approved schedule.`;
   if (!constraints.length) return null;
-  const impossible = constraints.some(c => (c.end || c.date) > target);
+  const lateStep = constraints.find(c => (c.end || c.date) > workingClose);
+  const missingDuration = constraints.find(c => c.days === null);
+  let reason: string;
+  if (lateStep) {
+    const timing = lateStep.date > workingClose
+      ? `${lateStep.step} cannot start before ${lateStep.date}`
+      : `${lateStep.step} cannot finish before ${lateStep.end}`;
+    reason = `${timing}, after the working close on ${workingClose}. That close is not feasible. Agree a later working close or confirm a change with the review owner.`;
+  } else if (missingDuration) {
+    reason = `The close remains unconfirmed because the duration for ${missingDuration.step} is MISSING. Confirm it with the review owner.`;
+  } else {
+    reason = 'The close remains unconfirmed until the buyer agrees the dependencies and verifies the dates with the review owners.';
+  }
   return `# Mutual Action Plan: ${deal}
 
 ## Schedule held for the buyer's constraints
-Requested close: ${target}. ${impossible ? 'This close date is not feasible under the stated earliest start and minimum duration. Move the close or agree a real change to the constraint with its owner.' : 'The dated constraints are recorded below. The close remains unconfirmed until the buyer agrees the remaining durations and dependencies.'}
+${closeDates}
+
+${reason}
 
 | Buyer step | Earliest start supplied | Duration supplied | Earliest completion, not a committed due date |
 |---|---|---|---|
-${constraints.map(c => `| ${c.step} | ${c.date} | ${c.days === null ? 'Not supplied' : `${c.days} ${c.business ? 'business' : 'calendar'} days`} | ${c.end || 'Not established without a duration'} |`).join('\n')}
+${constraints.map(c => `| ${c.step} | ${c.date} | ${c.days === null ? 'MISSING' : `${c.days} ${c.business ? 'business' : 'calendar'} days`} | ${c.end || 'MISSING'} |`).join('\n')}
 
 Business days mean Monday to Friday and exclude the start day. Holidays were not supplied and can move completion later. A supplied earliest start is a lower bound, not an appointment.
 
@@ -103,7 +120,7 @@ ${blockers ? `Blockers supplied: ${quoted(blockers)}.` : 'No additional blockers
 1. The account executive confirms the dates, durations and named owner of each constrained step with the buyer before circulating a committed plan.
 2. The buyer's review owner starts no earlier than the supplied availability date and confirms the finish date after checking holidays and capacity.
 3. The account executive and buyer sequence legal, procurement and signature after their stated prerequisites. No downstream completion date is invented while a duration or approval is missing.
-4. The economic buyer agrees a revised close if the minimum completion is later than the requested close. Record that decision before making a promise.
+4. The economic buyer agrees a revised working close if a required step cannot start or finish by the working date. Record that decision before making a promise.
 
 No step is instructed to start now when the buyer has stated a later earliest start. This is a constraint review, not an approved schedule.`;
 }
@@ -127,8 +144,9 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
   if (isNaN(closeInput.getTime())) return `target close date "${targetCloseDate}" is not a date this tool can read. Use the format YYYY-MM-DD, for example 2026-12-15.`;
   const close = onOrBeforeWorkday(closeInput);
   const closeDate = isoDate(close);
+  const requestedClose = isoDate(closeInput);
   const ctx = reframeSector(d.readContext(undefined, { seller: [solutionIn || 'the solution'], context: [reqIn, evalIn, blockersIn, dealName], role: [champion, economic] }), solutionIn);
-  const constraintReview = constrainedPlan(dealName, closeDate, stepsIn, reqIn, blockersIn);
+  const constraintReview = constrainedPlan(dealName, requestedClose, closeDate, stepsIn, reqIn, blockersIn);
   if (constraintReview) return constraintReview.replace('\n\n', `\n\n${ctx.line}\n\n`);
   const daysUntilClose = (Date.parse(closeDate) - Date.parse(isoDate(today))) / 86400000;
 
@@ -168,7 +186,7 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
 
   // ---- the calendar, in working days (unchanged) ----
   const start = onOrAfterWorkday(today);
-  const closeNote = closeDate !== isoDate(closeInput) ? ' The requested date falls on a weekend, so the schedule uses the preceding working day.' : '';
+  const closeNote = closeDate !== requestedClose ? ' The requested date falls on a weekend, so the schedule uses the preceding working day.' : '';
   const N = Math.max(workdaysBetween(start, close), 0);
   const from = Math.max(ownerLed && ['negotiation', 'procurement'].includes(currentStage) ? STAGE_ORDER.indexOf('proposal') : STAGE_ORDER.indexOf(currentStage), 0);
   const phaseStages = STAGE_ORDER.slice(from).filter((x) => !(ownerLed && (x === 'negotiation' || x === 'procurement')));

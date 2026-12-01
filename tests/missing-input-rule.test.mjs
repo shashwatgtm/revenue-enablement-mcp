@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, before, mock, test } from 'node:test';
 import handle from '../netlify/functions/mcp.mjs';
-import { restoreReviewedRoiDescription } from './helpers/field-evals.mjs';
+import { restoreHistoricalDealEvidence, restoreReviewedRoiDescription } from './helpers/field-evals.mjs';
 
 const read = path => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8'));
 const cases = read('./fixtures/missing-input-cases.json');
@@ -45,12 +45,13 @@ test('only the approved ROI description differs from the live definitions', asyn
 });
 
 for (const { tool, args, field, label, blank } of cases) {
-  test(tool + ' preserves the bytes of a complete call', async () => {
+  const dealCoach = tool === 'deal_strategy_coach';
+  test(tool + (dealCoach ? ' preserves complete output with the reviewed buyer evidence update' : ' preserves the bytes of a complete call'), async () => {
     // The saved deal answer used dollars. Supply that currency on the new live-compatible contract.
-    const complete = tool === 'deal_strategy_coach' ? { ...args, currency: 'USD' } : args;
+    const complete = dealCoach ? { ...args, currency: 'USD' } : args;
     const result = await call(tool, complete);
     assert.equal(result.isError, undefined, answer(result));
-    assert.equal(digest(result), baseline.answers[tool], answer(result));
+    assert.equal(digest(dealCoach ? restoreHistoricalDealEvidence(result) : result), baseline.answers[tool], answer(result));
   });
 
   test(tool + ' names missing ' + field, async () => {
@@ -177,6 +178,20 @@ const withdrawalCases = [
     yearOneImplementation: '$730.50',
     yearOneInvestment: '$36,730.50',
     // The stated current fee is still $730.50. Annual price $36,000 plus $730.50 gives $36,730.50.
+  },
+  {
+    name: 'a reason for withdrawing the old quote leaves current evidence valid',
+    knownMetrics: 'The current signed quote lists an implementation cost of USD 1,050. Legal withdrew the old quote because the scope changed.',
+    yearOneImplementation: '$1,050',
+    yearOneInvestment: '$37,050',
+    // The scope change explains the old quote's withdrawal. The current $1,050 plus $36,000 gives $37,050.
+  },
+  {
+    name: 'a withdrawal reason can also invalidate the current quote',
+    knownMetrics: 'The current signed quote lists an implementation cost of USD 1,050. Legal withdrew the old quote because the current quote was revoked.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // Both quotes are inactive. The $36,000 annual price provides no one-time amount or first-year total.
   },
   {
     name: 'an explicit denial of withdrawal preserves the quoted amount',

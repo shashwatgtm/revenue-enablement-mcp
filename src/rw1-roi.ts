@@ -44,10 +44,10 @@ const PAST_QUOTE = new RegExp([
   String.raw`\b(?:quote|order form)\s+${PAST_QUOTE_STATUS}`,
   String.raw`(?:^|\b(?:but|however)\s+)(?:it|this|that)\s+${PAST_QUOTE_STATUS}`,
 ].join('|'), 'i');
-const SEPARATE_PAST_QUOTE_NOTE = new RegExp([
-  String.raw`^${OLDER_QUOTE}\s+${PAST_QUOTE_STATUS}[.!]?$`,
-  String.raw`^(?:\w+\s+){1,5}(?:${WITHDRAWAL_VERB})\s+${OLDER_QUOTE}(?:\s+(?:today|yesterday|earlier|this (?:morning|afternoon)|${PAST_PERIOD}))?[.!]?$`,
-].join('|'), 'i');
+const OLDER_QUOTE_WITHDRAWAL = String.raw`(?:\w+\s+){1,5}(?:${WITHDRAWAL_VERB})\s+${OLDER_QUOTE}(?:\s+(?:today|yesterday|earlier|this (?:morning|afternoon)|${PAST_PERIOD}))?`;
+const SEPARATE_PAST_QUOTE_NOTE = new RegExp(
+  String.raw`^(?:${OLDER_QUOTE}\s+${PAST_QUOTE_STATUS}|${OLDER_QUOTE_WITHDRAWAL})(?:\s+because\s+(?<reason>[^.!?]+))?[.!]?$`, 'i',
+);
 const RECURRING_CHARGE = /^\s*(?:\/\s*|(?:per|a|each)\s+)(?:week|month|quarter|year|seat|user|transaction)\b/i;
 
 function hasActiveWithdrawal(note: string, allowPronoun: boolean): boolean {
@@ -77,7 +77,8 @@ export function readQuotedImplementationCost(text: string): number | null {
       // A pronoun in the adjoining note can refer back to the priced quote. Across intervening
       // notes, require the withdrawal to name the quote or fee. An explicitly older quote is separate.
       const invalidated = notes.slice(index + 1).some((laterNote, offset) => {
-        if (currentQuote && SEPARATE_PAST_QUOTE_NOTE.test(laterNote)) return false;
+        const olderQuote = currentQuote ? SEPARATE_PAST_QUOTE_NOTE.exec(laterNote) : null;
+        if (olderQuote && !quoteCannotSupplyCost(olderQuote.groups?.reason ?? '', true)) return false;
         return quoteCannotSupplyCost(laterNote, offset === 0);
       });
       if (invalidated) return null;

@@ -1150,19 +1150,34 @@ function executeDealStrategyCoach(args) {
         healthScore -= 20;
         healthFactors.push('High risk: No champion identified');
     }
-    // Economic buyer
+    // Economic buyer. Stop-the-harm S6 (22 Nov 2026): when the typed fact and the text disagree, the typed fact is used, a
+    // warning is shown and the text claim earns no points; a buyer who is not engaged at proposal stage or later costs points.
+    const lateStage = ['proposal', 'negotiation', 'closing'].includes(dealStage);
+    const typedNotEngaged = args.economic_buyer_engagement === 'not_engaged';
+    // A stated sign-off conflicts with a typed 'not engaged' fact; it never adds score.
+    const signoffRead = (0, text_signals_ts_4.readSignal)(economicBuyer, /\bsigned[ -]+off\b/i);
+    const buyerConflict = (typedNotEngaged && (buyerRead.state === 'affirmed' || signoffRead.state === 'affirmed')) || (args.economic_buyer_engagement === 'engaged' && buyerRead.state === 'negated');
     if (buyerEngaged) {
         healthScore += 10;
         healthFactors.push('Economic buyer engaged');
     }
-    else if (economicBuyer) {
+    else if (lateStage && (typedNotEngaged || economicBuyer)) {
+        healthScore -= 10;
+        healthFactors.push(`High risk: Economic buyer not engaged at the ${dealStage} stage`);
+    }
+    else if (economicBuyer && !typedNotEngaged) {
         healthScore += 5;
         healthFactors.push('Note: Economic buyer identified but not engaged');
+    }
+    else if (typedNotEngaged) {
+        healthFactors.push('Note: Economic buyer not engaged');
     }
     else {
         healthScore -= 10;
         healthFactors.push('High risk: Economic buyer unknown');
     }
+    if (buyerConflict)
+        healthFactors.push(`Warning: these two facts disagree. You chose "${args.economic_buyer_engagement === 'engaged' ? 'engaged' : 'not engaged'}" for the economic buyer, but the text says "${economicBuyer.trim().slice(0, 120)}". The typed fact is used and the text claim earns no points; confirm which is right.`);
     // Days in stage penalty
     const stageDaysThreshold = {
         prospecting: 14,
@@ -1200,6 +1215,13 @@ function executeDealStrategyCoach(args) {
     healthFactors.push(args.incumbent_status ? `Incumbent fact supplied: ${args.incumbent_status}; typed fact used.` : (0, text_signals_ts_4.evidenceLine)('Competition text', incumbentRead));
     healthFactors.push(args.blocker_status ? `Blocker fact supplied: ${args.blocker_status}; typed fact used.` : (0, text_signals_ts_4.evidenceLine)('Blocker text', blockerRead));
     healthScore = Math.max(0, Math.min(100, healthScore));
+    // Stop-the-harm S6 (22 Nov 2026): a close date that has passed is a high-risk flag ("re-date it").
+    const closeParsed = closeDate ? Date.parse(closeDate) : NaN;
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const closePassed = Number.isFinite(closeParsed) && closeParsed < today.getTime();
+    if (closePassed)
+        healthFactors.push(`High risk: the close date (${closeDate.trim()}) has passed. Re-date it with the buyer before forecasting this deal.`);
     let healthStatus = buyerEngaged ? 'Healthy' : 'Buyer engagement unconfirmed';
     if (healthScore < 50) {
         healthStatus = 'At Risk';
@@ -1207,6 +1229,9 @@ function executeDealStrategyCoach(args) {
     else if (healthScore < 70) {
         healthStatus = 'Needs Attention';
     }
+    // Stop-the-harm S6 (22 Nov 2026): never "Healthy" while any high-risk flag is present.
+    if (healthStatus === 'Healthy' && healthFactors.some(f => /^High risk:/.test(f)))
+        healthStatus = closePassed ? 'Needs Attention: re-date it' : 'Needs Attention';
     const healthGaps = [
         !championStatus && (0, missing_input_ts_1.missingInput)('champion_status', 'the confirmed status of your deal champion'),
         !args.economic_buyer_engagement && !economicBuyer && (0, missing_input_ts_1.missingInput)('economic_buyer_engagement', 'whether the budget owner is engaged'),
@@ -2150,7 +2175,7 @@ function executePricingNegotiationGuide(args) {
     const hasUnitPrice = /(?:\b(?:a|an|per)\s+|\/\s*)(?:minutes?|mins?|users?|seats?|months?|transactions?|calls?|invoices?)\b/i.test(competitorPrice);
     const hasQuoteDetail = hasSignedOrWrittenQuote || hasUnitPrice || price_comparison_ts_1.QUOTED_AMOUNT.test(competitorPrice);
     const quoteWord = hasSignedOrWrittenQuote ? (/\bsigned\b/i.test(competitorPrice) ? 'signed quote' : 'written quote') : 'quote';
-    const cleanedCompetitorQuote = competitorPrice.trim().replace(/[.]+$/, '');
+    const cleanedCompetitorQuote = competitorPrice.trim().replace(/(?:\\?\.)+$/, '');
     const competitorQuestionsBlock = hasQuoteDetail
         ? [
             `1. "On the quote you shared ('${cleanedCompetitorQuote}'), what does the ${quoteWord} exclude across implementation, support tier, telephony or other add ons it names or omits?"`,
@@ -2412,7 +2437,7 @@ If budget genuinely isn't available:
 
 ## Situation: ${priceDirection === 'higher' ? 'Competitor quote is higher' : priceDirection === 'lower' ? 'Competitor has lower price' : 'Price direction is not clear'}
 
-${competitorPrice ? `**Competitor Price:** ${competitorPrice}${comparison.percent !== null ? ` (a gap of ${comparison.percent}% in the stated price comparison${comparison.annualGap !== null ? `: on your explicitly stated annual ${dealValueText} quote that is ${money(comparison.annualGap)} a year` : '; no annual money gap calculated'})` : ''}` : 'No competitor price was given (competitor price).'}
+${competitorPrice ? `**Competitor Price:** ${competitorPrice}${comparison.percent !== null ? ` (a gap of ${comparison.percent}% in the stated price comparison${comparison.annualGap !== null ? `: on your explicitly stated annual ${dealValueText} quote that is ${money(comparison.annualGap)} a year` : '; no annual money gap calculated'})` : ''}` : 'MISSING: competitor price. No competitor price was given for the current deal.'}
 
 Confirm the same scope, units, period and exclusions in both written quotes. Operational percentages, component fees and an unspecified deal period do not establish an annual price gap.
 
@@ -3688,10 +3713,13 @@ function createServer() {
             return { content: [{ type: 'text', text: (problem || 'Missing required input. Supply the missing evidence before continuing.') + (inputEvidence.notice ? '\n\n' + inputEvidence.notice : '') }], isError: true };
         }
         const { name } = request.params;
-        const rivalQuote = name === 'pricing_negotiation_guide' && !String(safeArgs?.competitor_price ?? '').trim()
-            ? (0, price_comparison_ts_1.rivalQuoteFromLeverage)(safeArgs?.buyer_leverage)
-            : '';
-        const args = rivalQuote ? { ...safeArgs, competitor_price: rivalQuote } : safeArgs;
+        let args = safeArgs;
+        if (name === 'pricing_negotiation_guide') {
+            const direct = typeof safeArgs?.competitor_price === 'string' ? safeArgs.competitor_price : '';
+            const rivalQuote = direct.trim() ? (0, price_comparison_ts_1.currentCompetitorPrice)(direct) : (0, price_comparison_ts_1.rivalQuoteFromLeverage)(safeArgs?.buyer_leverage);
+            if (rivalQuote || direct)
+                args = { ...safeArgs, competitor_price: rivalQuote };
+        }
         const dealTitle = name === 'mutual_action_plan_generator' && typeof typed?.deal_name === 'string' ? typed.deal_name : undefined;
         const advice = (0, software_policy_ts_1.softwareAdvice)(typed);
         if (advice)

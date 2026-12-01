@@ -140,6 +140,126 @@ test('negotiation keeps a separate quote for this deal when the catalogue is als
   assert.ok(text.includes(`On the quote you shared ('${quote}')`));
 });
 
+test('negotiation leaves an expired rival quote from the prior year missing', async () => {
+  // The $30,000 amount belongs to last year and the second sentence confirms expiry.
+  // There is no current amount to compare, so the seller gets generic discovery.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The rival quoted $30,000 last year. That quote expired.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.match(section(text, '### Questions to Ask:'), /What's included in that price/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*|a gap of \d+%/);
+});
+
+test('negotiation leaves a withdrawn rival quote missing even without a date', async () => {
+  // The supplier withdrew its only 4.5 cent rate. No alternative price remains
+  // to compare against the seller's stated 6 cent rate.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The rival quoted 4.5 cents per transaction. They withdrew the offer.',
+    your_leverage: 'Our approved rate is 6 cents per transaction.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /On the quote you shared|Price gap from your own numbers/);
+});
+
+test('negotiation binds a team’s withdrawal to the priced quote it refers to', async () => {
+  // The commercial team withdrew the only EUR 16,200 quote. The wording
+  // names the actor and refers to the quote with "it", so no price remains.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The rival quoted EUR 16,200 for the migration. Their commercial team withdrew it.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+});
+
+test('negotiation keeps a quote when the team denies withdrawing it', async () => {
+  // The approval team explicitly says the GBP 16,200 quote has not been
+  // withdrawn. The negated withdrawal removes no amount from consideration.
+  const quote = 'The rival quoted GBP 16,200 for the new term';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `${quote}. Their approvals lead has not withdrawn the quote.`,
+  });
+  assert.ok(section(text, '### Questions to Ask:').includes(`On the quote you shared ('${quote}')`));
+  assert.doesNotMatch(text, /MISSING: competitor price/);
+});
+
+test('negotiation leaves a dated rival quote missing when currency and price are otherwise clear', async () => {
+  // Last quarter's EUR 21,000 amount has no current confirmation or replacement.
+  // The quoted annual basis does not make the amount current.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The rival quoted EUR 21,000 annually last quarter.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+});
+
+test('negotiation treats an absolute issue date in the prior calendar year as historical', async () => {
+  // Both date forms describe the same offer from 2025. At the frozen 2026
+  // clock, there is no confirmation that this GBP 11,200 price still applies.
+  for (const issueDate of ['2025-03-04', '4 March 2025']) {
+    const text = await answer('pricing_negotiation_guide', {
+      scenario: 'competitor_pricing', your_solution: product,
+      buyer_leverage: `The rival quoted GBP 11,200 on ${issueDate}.`,
+    });
+    assert.match(text, /MISSING: competitor price/);
+    assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+  }
+});
+
+test('negotiation uses a replacement quote when the earlier quote was withdrawn', async () => {
+  // The withdrawal applies to EUR 21,000. EUR 23,400 is the only remaining
+  // usable amount, and the seller supplied no matching price to compare to it.
+  const current = 'The rival quoted EUR 23,400 for the current rollout';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `The rival quoted EUR 21,000. That quote was withdrawn. ${current}.`,
+  });
+  assert.ok(section(text, '### Questions to Ask:').includes(`On the quote you shared ('${current}')`));
+  assert.doesNotMatch(section(text, '### Questions to Ask:'), /21,000/);
+  assert.doesNotMatch(text, /MISSING: competitor price|a gap of \d+%/);
+});
+
+test('negotiation keeps an explicitly confirmed quote current despite its issue date', async () => {
+  // A current confirmation keeps the EUR 8,500 amount in force. Its issue
+  // date alone supplies no competing amount and does not establish expiry.
+  const quote = 'The rival quoted EUR 8,500 last month';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `${quote}. That quote is still valid.`,
+  });
+  assert.ok(section(text, '### Questions to Ask:').includes(`On the quote you shared ('${quote}')`));
+  assert.doesNotMatch(text, /MISSING: competitor price/);
+});
+
+test('negotiation treats a stated validity end date as inclusive', async () => {
+  for (const [validThrough, current] of [['2026-11-30', false], ['2026-12-01', true]]) {
+    // On 1 December, the 30 November quote is expired. A quote valid through
+    // 1 December can still support scope discovery on that day.
+    const quote = `The rival quoted GBP 12,700, valid through ${validThrough}`;
+    const text = await answer('pricing_negotiation_guide', {
+      scenario: 'competitor_pricing', your_solution: product, buyer_leverage: `${quote}.`,
+    });
+    assert.equal(text.includes(`On the quote you shared ('${quote}')`), current);
+    assert.equal(text.includes('MISSING: competitor price'), !current);
+  }
+});
+
+test('negotiation leaves an explicitly supplied rescinded price missing', async () => {
+  // A 20 percent comparison would put a rival at 80 percent of our price,
+  // but the vendor rescinded it. It supplies neither a gap nor a current quote.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    competitor_price: 'The rival quote was 20% lower. The vendor rescinded the quote.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /Competitor has lower price|20%|On the quote you shared/);
+});
+
 test('negotiation does not assign our renewal budget to a rival quote', async () => {
   const text = await answer('pricing_negotiation_guide', {
     scenario: 'competitor_pricing', your_solution: product,

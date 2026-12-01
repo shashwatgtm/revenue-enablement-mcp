@@ -23,6 +23,21 @@ export function restoreReviewedRoiDescription(tools) {
   return copy;
 }
 
+export function restoreHistoricalDealEvidence(result) {
+  const copy = structuredClone(result);
+  const part = copy.content[0];
+  assert.equal(part.type, 'text');
+  // The discovery fixture starts at 70. The incumbent and known blocker each subtract 10.
+  // Typed not engaged supplies the buyer's status, so the unknown-buyer deduction no longer applies.
+  assert.match(part.text, /^### Health Score: 50\/100 \(Needs Attention\)$/m);
+  assert.match(part.text, /^- Note: Economic buyer not engaged$/m);
+  assert.match(part.text, /^- Economic buyer fact supplied: not_engaged; typed fact used\.$/m);
+  part.text = part.text
+    .replace(/^### Health Score: 50\/100 \(Needs Attention\)$/m, '### Health Score: 40/100 (At Risk)')
+    .replace(/^- Note: Economic buyer not engaged$/m, '- High risk: Economic buyer unknown');
+  return copy;
+}
+
 export function blockNetwork() {
   const attempts = [];
   function blocked() {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { after, before, mock, test } from 'node:test';
-import { call, fixture, restoreReviewedRoiDescription, rpc } from './helpers/field-evals.mjs';
+import { call, fixture, restoreHistoricalDealEvidence, restoreReviewedRoiDescription, rpc } from './helpers/field-evals.mjs';
 
 // Hash the entire serialized MCP result, including every content part.
 const baseline = fixture('tool-faults-baseline.json');
@@ -25,8 +25,10 @@ test('complete tool definitions match the captured live inventory and every othe
 });
 
 for (const { tool, args } of cases) {
-  test(`${tool} returns the same bytes as the sync branch`, async () => {
-    const complete = tool === 'deal_strategy_coach' ? { ...args, currency: 'USD' } : args;
-    assert.equal(digest(await call(tool, complete)), baseline.resultSha256[tool], baseline.base);
+  const dealCoach = tool === 'deal_strategy_coach';
+  test(tool + (dealCoach ? ' returns the sync bytes with the reviewed buyer evidence update' : ' returns the same bytes as the sync branch'), async () => {
+    const complete = dealCoach ? { ...args, currency: 'USD' } : args;
+    const result = await call(tool, complete);
+    assert.equal(digest(dealCoach ? restoreHistoricalDealEvidence(result) : result), baseline.resultSha256[tool], baseline.base);
   });
 }

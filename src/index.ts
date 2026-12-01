@@ -5,7 +5,7 @@ import { regionNotes } from './region-reader.ts';
 import { applyEcho } from './echo-layer.ts';
 import { pricingLines } from './pricing-lines.ts';
 import { regionalInputs } from './region-adapter.ts';
-import { readPriceComparison } from './price-comparison.ts';
+import { QUOTED_AMOUNT, readPriceComparison, rivalQuoteFromLeverage } from './price-comparison.ts';
 import { billingLine } from './verticals.ts';
 import { softwareAdvice, SOFTWARE_REFERRAL } from './software-policy.ts';
 import { roiScopeDecline } from './roi-scope.ts';
@@ -51,7 +51,7 @@ import { answerBlocker, blockerLines, dealBlockerLines, blockerShort, roleFor, R
 import { buildAccountPlan } from './rw1-account.ts';
 import { buildMutualActionPlan } from './rw1-map.ts';
 import { concernOf, type ConcernId } from './concern-types.ts';
-import { buildRoiStructure } from './rw1-roi.ts';
+import { buildRoiStructure, readRoiMetrics } from './rw1-roi.ts';
 import type { Deps as Rw1Deps } from './rw1-common.ts';
 import { buildDemoScript } from './rw-demo.ts';
 import { buildChampionKit } from './rw-champion.ts';
@@ -1599,6 +1599,10 @@ function executeRoiBusinessCaseBuilder(args: Record<string, unknown>): string {
     return notes && structure.includes('\n## What you gave') ? structure.replace('\n## What you gave', `\n${notes}\n\n## What you gave`) : structure;
   }
 
+  const { quotedMetrics, avoidedCostLines } = readRoiMetrics(knownMetrics);
+  const metricsSection = quotedMetrics ? `### Customer-Provided Metrics\n${quotedMetrics}\n` : '';
+  const costNote = avoidedCostLines ? `\n${avoidedCostLines}\n` : '';
+
   // Industry benchmarks for ROI calculations
   const benchmarks: Record<string, Record<string, number>> = {
     Technology: {
@@ -1904,7 +1908,7 @@ ROI and three-year net value use the recurring annual price and leave out one-ti
 
 ${currentProcess ? `### Current State\n${currentProcess}\n` : ''}
 
-${knownMetrics ? `### Customer-Provided Metrics\n${knownMetrics}\n` : '### Validation Needed\n- Customer metrics not yet provided\n- Schedule discovery session to validate assumptions\n- Adjust calculations based on actual data'}
+${knownMetrics ? `${metricsSection}${costNote}` : '### Validation Needed\n- Customer metrics not yet provided\n- Schedule discovery session to validate assumptions\n- Adjust calculations based on actual data'}
 
 ### About These Figures
 The assumptions above are examples built into this tool, not findings from published research or from the customer's data. Replace them with the customer's own figures before you share this business case.
@@ -2172,15 +2176,17 @@ function executePricingNegotiationGuide(args: Record<string, unknown>): string {
   const comparison = readPriceComparison(competitorPrice, dealValue);
   const priceDirection = comparison.direction;
   const hasSignedOrWrittenQuote = /\b(?:signed|written)\s+(?:written\s+)?quote\b/i.test(competitorPrice) && !/\bno\s+(?:signed|written)\s+quote\b/i.test(competitorPrice);
-  const hasUnitPrice = /\b(?:a|per)\s+(?:minute|min|user|seat|month)\b/i.test(competitorPrice);
-  const hasQuoteDetail = hasSignedOrWrittenQuote || hasUnitPrice;
+  const hasUnitPrice = /(?:\b(?:a|an|per)\s+|\/\s*)(?:minutes?|mins?|users?|seats?|months?|transactions?|calls?|invoices?)\b/i.test(competitorPrice);
+  const hasQuoteDetail = hasSignedOrWrittenQuote || hasUnitPrice || QUOTED_AMOUNT.test(competitorPrice);
   const quoteWord = hasSignedOrWrittenQuote ? (/\bsigned\b/i.test(competitorPrice) ? 'signed quote' : 'written quote') : 'quote';
   const cleanedCompetitorQuote = competitorPrice.trim().replace(/[.]+$/, '');
   const competitorQuestionsBlock = hasQuoteDetail
     ? [
         `1. "On the quote you shared ('${cleanedCompetitorQuote}'), what does the ${quoteWord} exclude across implementation, support tier, telephony or other add ons it names or omits?"`,
         `2. "What contract term does that quote require, and what is the renewal price after the initial term?"`,
-        `3. "What volume or minute commitment sits behind that unit price, and what is the overage rate if usage goes above or below the commitment?"`,
+        hasUnitPrice
+          ? `3. "What volume or minute commitment sits behind that unit price, and what is the overage rate if usage goes above or below the commitment?"`
+          : `3. "What usage, seats or services does this price cover, and what charges apply beyond that scope?"`,
         `4. "Have you talked to their customers about total cost of ownership?"`,
       ].join('\n')
     : [
@@ -2347,9 +2353,9 @@ ${valueReframe}
 **Don't Say:** "We can match that."
 
 **Do Say:**
-- "That's interesting. What's included in their price?"
+${hasQuoteDetail ? competitorQuestionsBlock : `- "That's interesting. What's included in their price?"
 - "Let's compare apples to apples. What capabilities are you comparing?"
-- "Price is one factor. What are the other criteria that matter?"
+- "Price is one factor. What are the other criteria that matter?"`}
 
 ### "We can only pay a lower figure"
 
@@ -3731,7 +3737,11 @@ export function createServer(): Server {
       return { content: [{ type: 'text', text: (problem || 'Missing required input. Supply the missing evidence before continuing.') + (inputEvidence.notice ? '\n\n' + inputEvidence.notice : '') }], isError: true };
     }
     const { name } = request.params;
-    const args = safeArgs;
+    const rivalQuote = name === 'pricing_negotiation_guide' && !String(safeArgs?.competitor_price ?? '').trim()
+      ? rivalQuoteFromLeverage(safeArgs?.buyer_leverage)
+      : '';
+    const args = rivalQuote ? { ...safeArgs, competitor_price: rivalQuote } : safeArgs;
+    const dealTitle = name === 'mutual_action_plan_generator' && typeof typed?.deal_name === 'string' ? typed.deal_name : undefined;
 
     const advice = softwareAdvice(typed);
     if (advice) return { content: [{ type: 'text', text: advice }] };
@@ -3746,7 +3756,7 @@ export function createServer(): Server {
         content: [
           {
             type: 'text',
-            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionNotes(regionalInputs(typed, 'buyer'))),
+            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionNotes(regionalInputs(typed, 'buyer'), dealTitle)),
           },
         ],
       };

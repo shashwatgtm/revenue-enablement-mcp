@@ -1,5 +1,19 @@
 // A free-text percentage is not a price gap unless its own clause compares prices.
 // Unknown or mixed quote bases stay unknown; the frozen deal_value field has no period.
+import { sentences, splitTopLevel } from './dealtext.ts';
+import { readSignal } from './text-signals.ts';
+
+export const QUOTED_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY))\s*\d|\b\d[\d,.]*\s*(?:cents?|pence|dollars?|euros?|pounds?|rupees?)\b/i;
+const RIVAL = /\b(?:competitor|rival|incumbent|alternative vendor|another (?:vendor|supplier|provider))\b/i;
+const QUOTE = /\bquote[sd]?\b/i;
+
+export function rivalQuoteFromLeverage(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const quotes = splitTopLevel(value, /[;\n]/).flatMap(sentences).filter(text =>
+    RIVAL.test(text) && QUOTED_AMOUNT.test(text) && !text.includes('?') && readSignal(text, QUOTE).state === 'affirmed');
+  return quotes.length === 1 ? quotes[0] : '';
+}
+
 type Direction = 'lower' | 'higher' | 'unclear';
 export type PriceComparison = { direction: Direction; percent: number | null; annualGap: number | null };
 const unknown = (): PriceComparison => ({ direction: 'unclear', percent: null, annualGap: null });

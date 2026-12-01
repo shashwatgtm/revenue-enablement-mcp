@@ -358,7 +358,7 @@ function sellerMarketStates(args) {
     return seen.found.filter(m => m.clue.region !== 'outside' && ['country', 'city', 'state', 'region'].includes(m.clue.kind)).map(m => ({ country: m.clue.country || null, region: m.clue.region, kind: m.clue.kind, state: m.state }));
 }
 /** Dedicated market fields win; then the seller's own description; then deal context, which only counts when it names a place. */
-function chooseReading(f, all) {
+function chooseReading(f, all, dealTitle) {
     const explicit = scan(f.market.map(text => marketText(text, all)), all);
     // Customer location alone is not evidence that the seller is selling there.
     // A dedicated market field wins over incidental locations in the description.
@@ -378,6 +378,13 @@ function chooseReading(f, all) {
         const any = scan(f.any.map(text => marketText(text, all)), all);
         if (any.found.length)
             return { found: any.found, unresolved: [] };
+    }
+    // A mutual action plan can use a place in its deal title when the deal context has no place.
+    if (dealTitle) {
+        const title = scan([marketText(dealTitle, all)], all);
+        const found = title.found.filter(m => ['country', 'region', 'city', 'state'].includes(m.clue.kind));
+        if (found.length)
+            return { found, unresolved: [] };
     }
     return seller;
 }
@@ -412,8 +419,8 @@ function namesAPlace(args) {
     visit(args);
     return named;
 }
-function readRegionContext(args) {
-    const f = fragments(args), all = clues(), chosen = chooseReading(f, all);
+function readRegionContext(args, dealTitle) {
+    const f = fragments(args), all = clues(), chosen = chooseReading(f, all, dealTitle);
     const regions = [];
     for (const r of regions_ts_1.REGION_CHOICES) {
         const mentions = chosen.found.filter(m => m.clue.region === r.id);
@@ -445,8 +452,8 @@ function readRegionContext(args) {
     return { regions, unresolved_hints: [...new Set(chosen.unresolved)] };
 }
 /** Affirmative selling markets that are outside the six regions, by display name, in order of mention. */
-function outsideMarkets(args) {
-    const f = fragments(args), all = clues(), chosen = chooseReading(f, all);
+function outsideMarkets(args, dealTitle) {
+    const f = fragments(args), all = clues(), chosen = chooseReading(f, all, dealTitle);
     const mentions = chosen.found.filter(m => m.clue.country && OUT_OF_SCOPE_CODES.has(m.clue.country));
     const yes = mentions.filter(m => m.state === 'yes' && !mentions.some(n => n.clue.country === m.clue.country && n.state !== 'yes' && !distinctOfferings(m.offeringPrefix, n.offeringPrefix)));
     return [...new Set(yes.map(m => OUTSIDE_NAME.get(m.clue.country)))];
@@ -465,10 +472,10 @@ function renderNote(n, countries) {
         printedSources.add(sources);
     return countryScope + n.text + condition + (sources ? (again ? ' Same source as above.' : ' Source: ' + sources + '.') : '');
 }
-function regionNotes(args) {
+function regionNotes(args, dealTitle) {
     printedSources = new Set();
     printedTexts = new Set();
-    const reading = readRegionContext(args), outside = outsideMarkets(args);
+    const reading = readRegionContext(args, dealTitle), outside = outsideMarkets(args, dealTitle);
     if (!reading.regions.length && !outside.length)
         return namesAPlace(args) ? '' : exports.NO_REGION_SUFFIX;
     const out = ['', '', '## Region and industry context', '', 'Draft for owner review. These checks use the market context in your description. They do not change the scores or market arithmetic above.'];

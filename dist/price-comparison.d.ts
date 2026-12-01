@@ -1,3 +1,5 @@
+export declare const QUOTED_AMOUNT: RegExp;
+export declare function rivalQuoteFromLeverage(value: unknown): string;
 type Direction = 'lower' | 'higher' | 'unclear';
 export type PriceComparison = {
     direction: Direction;

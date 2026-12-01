@@ -1,6 +1,21 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.QUOTED_AMOUNT = void 0;
+exports.rivalQuoteFromLeverage = rivalQuoteFromLeverage;
 exports.readPriceComparison = readPriceComparison;
+// A free-text percentage is not a price gap unless its own clause compares prices.
+// Unknown or mixed quote bases stay unknown; the frozen deal_value field has no period.
+const dealtext_ts_1 = require("./dealtext.js");
+const text_signals_ts_1 = require("./text-signals.js");
+exports.QUOTED_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY))\s*\d|\b\d[\d,.]*\s*(?:cents?|pence|dollars?|euros?|pounds?|rupees?)\b/i;
+const RIVAL = /\b(?:competitor|rival|incumbent|alternative vendor|another (?:vendor|supplier|provider))\b/i;
+const QUOTE = /\bquote[sd]?\b/i;
+function rivalQuoteFromLeverage(value) {
+    if (typeof value !== 'string')
+        return '';
+    const quotes = (0, dealtext_ts_1.splitTopLevel)(value, /[;\n]/).flatMap(dealtext_ts_1.sentences).filter(text => RIVAL.test(text) && exports.QUOTED_AMOUNT.test(text) && !text.includes('?') && (0, text_signals_ts_1.readSignal)(text, QUOTE).state === 'affirmed');
+    return quotes.length === 1 ? quotes[0] : '';
+}
 const unknown = () => ({ direction: 'unclear', percent: null, annualGap: null });
 const operational = /\b(?:handoff|escalation|uptime|downtime|availability|accuracy|conversion|retention|churn|margin|quality|utili[sz]ation|adoption|resolution|success|failure|error|win|latency|speed|discount|commission|interest|tax)\b/i;
 const component = /\b(?:setup|set-up|implementation|installation|onboarding|one-time|one time|upfront|deposit)\b/i;

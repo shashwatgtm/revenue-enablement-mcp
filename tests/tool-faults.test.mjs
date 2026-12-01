@@ -14,7 +14,8 @@ async function answer(name, args) {
 }
 
 function section(text, heading) {
-  return text.split(`${heading}\n`)[1]?.split(/\n#{1,6} /)[0].trim() ?? '';
+  const nextHeading = new RegExp(`\\n#{1,${heading.indexOf(' ')}} `);
+  return text.split(`${heading}\n`)[1]?.split(nextHeading)[0].trim() ?? '';
 }
 
 const product = 'FunnelDesk, an outbound sales engagement platform';
@@ -103,6 +104,15 @@ test('negotiation compares the scope and term of a direct absolute quote', async
   assert.ok(questions.includes(`On the quote you shared ('${quote}')`));
   assert.match(questions, /contract term/);
   assert.doesNotMatch(text, /Competitor has lower price|a gap of \d+%/);
+});
+
+test('negotiation leaves the rival quote missing when only the buyer budget is given', async () => {
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The buyer has no rival quote. The budget is $24,000 a year.',
+  });
+  assert.match(text, /No competitor price was given/);
+  assert.doesNotMatch(text, /On the quote you shared|a gap of \d+%/);
 });
 
 const map = {

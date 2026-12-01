@@ -17,6 +17,26 @@ export interface RoiStructureInput {
   priceGiven: boolean; solutionPrice: number; ownCost: number | null; ownPct: number | null;
 }
 
+const AVOIDED_COST_LABEL = /^(?:avoided costs?|costs? avoided|cost avoidance)\s*:\s*/i;
+const AVOIDED_COST_WORDS = /\b(?:avoid(?:s|ed|ing)? (?:the |an? |estimated |future )?(?:costs?|spend|fees?|charges?|expenses?)|(?:costs?|spend|fees?|charges?|expenses?) (?:avoided|avoidance)|saves? the cost of|instead of paying|would otherwise cost)\b/i;
+const MONEY_AMOUNT = String.raw`(?:(?:[$€£₹]|\b(?:USD|EUR|GBP|INR))\s*\d[\d,.]*(?:\s*(?:[kmb]|thousand|million|billion|lakh|crore)\b)?|\b\d[\d,.]*\s+(?:dollars?|euros?|pounds?|rupees?)\b)`;
+const AVOIDED_MONEY = new RegExp(String.raw`\bavoid(?:s|ed|ing)?\s+(?:(?:an?|the|estimated|illustrative|about|roughly|up to|at least)\s+)*${MONEY_AMOUNT}|${MONEY_AMOUNT}(?:\s+(?:a year|per year|annually|was|were))*\s+avoided\b`, 'i');
+
+export function readRoiMetrics(text: string): { quotedMetrics: string; avoidedCostLines: string } {
+  const quoted: string[] = [];
+  const avoided: string[] = [];
+  for (const entry of text.split(/[;\n]|(?<=[.!?])\s+(?=[A-Z$€£₹])/)) {
+    const line = entry.trim().replace(/^(?:\\?[-*]|•|\d+\\?[.)])\s+/, '');
+    if (AVOIDED_COST_LABEL.test(line) || AVOIDED_COST_WORDS.test(line) || AVOIDED_MONEY.test(line)) {
+      const detail = line.replace(AVOIDED_COST_LABEL, '').replace(/(?:\\?\.)+$/, '').trim();
+      avoided.push(`**Avoided cost as supplied:** ${detail ? `${detail}.` : 'Amount not supplied.'}`);
+    } else if (entry.trim()) {
+      quoted.push(entry.trim());
+    }
+  }
+  return { quotedMetrics: avoided.length ? quoted.join('\n') : text, avoidedCostLines: avoided.join('\n\n') };
+}
+
 // what to count to put a yearly cost on one way of working, by what kind of way it is; a second line of the same kind gets a different note
 const COST_Q: Record<string, string> = {
   manual: 'The people who do it, the hours a week each spends, the cost of an hour, and the errors and delays on top.',
@@ -110,7 +130,8 @@ export function buildRoiStructure(args: Record<string, unknown>, i: RoiStructure
   const statedModel = mr.stated && model !== 'sim';
   const industryWords = cleanIndustry(args.industry) || cleanIndustry(industryFromTitle(args.customer_name));
   const buyerCtx = buyerContextFor(args.industry, industryFromTitle(args.customer_name));
-  const proof = parseProof(joinSplitClaims(i.knownMetrics));
+  const { quotedMetrics, avoidedCostLines } = readRoiMetrics(i.knownMetrics);
+  const proof = parseProof(joinSplitClaims(quotedMetrics));
   const costLines = d.splitItems(i.currentProcess.replace(/^today (?:they|the buyer) (?:handle|handles|do|does) it with\s+/i, ''));
   const lines = readThreats(costLines);
   const unit = usage;
@@ -157,6 +178,8 @@ export function buildRoiStructure(args: Record<string, unknown>, i: RoiStructure
     out.push(`## Cost lines to price\n\nEach way of working that ${P} would replace is a cost line. Put a yearly cost on each one, then add them: that sum is \`current annual cost\`.\n\n| Cost line | What to count |${parts.length ? ` Part of ${P} that answers it |` : ''}\n|---|---|${parts.length ? '---|' : ''}\n${rows.join('\n')}`);
   }
 
+  if (avoidedCostLines) out.push(avoidedCostLines);
+
   // ---- the quoted results ----
   const credibility = (p: { text: string }): boolean => /\bseries [a-e]\b|valuation|funding|\braised\s+(?:us\$|\$|€|£|₹|rs\.?\s?\d|inr|\d[\d,.]*\s?(?:m|bn|k|million|billion|crore|cr)\b|a\s+(?:series|round)|capital)|\bfunding round\b|\bround\b(?!\s+the\s+clock)|\bipo\b|acquir\w+/i.test(p.text);   // "raised first attempt delivery rate" is a result; "raised $20M" is funding
   const usedMeasure = new Map<string, string>();
@@ -169,8 +192,8 @@ export function buildRoiStructure(args: Record<string, unknown>, i: RoiStructure
   const others = proof.filter((p) => !results.includes(p));
   if (proof.length) {
     out.push(`## Results you quoted\n\n${results.length ? `These are reference points, not this buyer's figures. Each is another organisation's result, from ${proof.some((p) => p.label) ? 'the source you labelled' : 'your notes'}; they show the buyer what to measure, and none should be entered as the buyer's own number.\n\n| Result you quoted | What it tells you to measure |${parts.length ? ` Part of ${P} it relates to |` : ''}\n|---|---|${parts.length ? '---|' : ''}\n${results.map((p) => { const m = measureOf(p.text, v ? v.metrics : []); const part = bestPart(p.text); if (part) partUse.add(part); const prev = usedMeasure.get(m); if (!prev) usedMeasure.set(m, proofPhrase(p)); return `| ${proofPhrase(p)}${p.label ? ` (${proofSource(p)})` : ''} | ${prev ? `As for ${quoted(clip(prev, 40))}: ${m}` : upperFirst(m)} |${parts.length ? ` ${part || 'none matches by its words'} |` : ''}`; }).join('\n')}\n` : ''}${others.length ? `\nNot value figures, so not used in the calculation: ${others.map((p) => proofPhrase(p)).join('; ')}. Keep them for the proposal as credibility.\n` : ''}`);
-  } else if (i.knownMetrics) {
-    out.push(`## Results you quoted\n\n${i.knownMetrics}\n\nThese are text. They are not used in a calculation until you give them as the numbers named at the end.`);
+  } else if (quotedMetrics) {
+    out.push(`## Results you quoted\n\n${quotedMetrics}\n\nThese are text. They are not used in a calculation until you give them as the numbers named at the end.`);
   }
 
   // ---- the case written out, from the inputs only ----

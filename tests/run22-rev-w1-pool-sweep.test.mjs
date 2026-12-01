@@ -22,7 +22,8 @@ const HEALTH = /clinic|pharmac|patient|hospital|medical/i;
 const PLACEHOLDER = /not named|Not identified|undefined|NaN|\[object|\(none\)|to be mapped|\(not named\)/;
 const norm = (s) => s.toLowerCase().replace(/\s+/g, " ");
 
-test("pool scenarios: no placeholder, no dash, no healthcare word, and every contact, blocker and cost line is in the answer", { skip: !BUILD20 }, async () => {
+const havePool = BUILD20 && loadSet;
+test("pool scenarios: no placeholder, no dash, no healthcare word, and every contact, blocker and cost line is in the answer", { skip: !havePool && "Private fixtures are unavailable. Set HELIX_WORK to the private evaluation folder." }, async () => {
   const tools = (await rpc("tools/list", {})).result.tools;
   const sets = [];
   for (const s of ["T", "H", "P", "Q"]) { try { sets.push(...(await loadSet(s))); } catch { /* a set may be missing */ } }

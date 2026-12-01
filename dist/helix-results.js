@@ -31,6 +31,10 @@ function attachHelixResults(server, domain) {
         "openai/ui": { availableDisplayModes: ["inline", "fullscreen"] },
     };
     server.registerCapabilities({ resources: {} });
+    if (!handlers.has("resources/templates/list")) {
+        // The results view has a fixed URI. Other resource providers can supply templates.
+        server.setRequestHandler(types_js_1.ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
+    }
     handlers.set("tools/list", async (request, extra) => {
         const result = await listTools(request, extra);
         return {

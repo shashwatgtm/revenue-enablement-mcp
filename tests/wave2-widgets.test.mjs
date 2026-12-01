@@ -12,8 +12,12 @@ test('profile widget metadata and resources coexist with the Discovery Question 
   try {
     const { tools } = await client.listTools();
     const selected = BUILD_PROFILE.profile === 'wave' ? Object.keys(WIDGETS) : [];
+    // Optional Wave widgets also have fixed addresses, so none belongs in the template list.
+    assert.deepEqual(await client.listResourceTemplates({}), { resourceTemplates: [] });
     const { resources } = await client.listResources();
     const discoveryUri = 'ui://helix/results/v1.html';
+    const { contents: [discovery] } = await client.readResource({ uri: discoveryUri });
+    assert.equal(discovery.mimeType, 'text/html;profile=mcp-app');
     assert.equal(resources.length, selected.length + 1);
     assert.equal(resources.filter(resource => resource.uri === discoveryUri).length, 1);
     assert.equal(tools.find(tool => tool.name === 'discovery_question_bank')._meta.ui.resourceUri, discoveryUri);

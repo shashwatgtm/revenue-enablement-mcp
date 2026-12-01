@@ -1,5 +1,5 @@
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, ListResourceTemplatesRequestSchema, McpError } from "@modelcontextprotocol/sdk/types.js";
 import { HELIX_RESULTS_HTML } from "./helix-results-html.ts";
 
 const TOOL = "discovery_question_bank";
@@ -30,6 +30,10 @@ export function attachHelixResults(server: Server, domain?: string): void {
     "openai/ui": { availableDisplayModes: ["inline", "fullscreen"] },
   };
   server.registerCapabilities({ resources: {} });
+  if (!handlers.has("resources/templates/list")) {
+    // The results view has a fixed URI. Other resource providers can supply templates.
+    server.setRequestHandler(ListResourceTemplatesRequestSchema, async () => ({ resourceTemplates: [] }));
+  }
 
   handlers.set("tools/list", async (request, extra) => {
     const result = await listTools(request, extra);

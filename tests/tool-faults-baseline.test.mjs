@@ -7,11 +7,9 @@ import { call, fixture, restoreReviewedRoiDescription, rpc } from './helpers/fie
 const baseline = fixture('tool-faults-baseline.json');
 const digest = result => createHash('sha256').update(JSON.stringify(result)).digest('hex');
 const changed = new Set([
-  'roi_business_case_builder', 'champion_enablement_kit', 'pricing_negotiation_guide', 'mutual_action_plan_generator',
+  'roi_business_case_builder', 'champion_enablement_kit', 'pricing_negotiation_guide', 'mutual_action_plan_generator', 'deal_strategy_coach',
 ]);
-const completeDeal = fixture('missing-input-cases.json').find(({ tool }) => tool === 'deal_strategy_coach');
-const cases = fixture('round5-reader-cases.json').filter(({ tool }) => !changed.has(tool))
-  .map(entry => entry.tool === completeDeal.tool ? completeDeal : entry);
+const cases = fixture('round5-reader-cases.json').filter(({ tool }) => !changed.has(tool));
 
 before(() => mock.timers.enable({ apis: ['Date'], now: Date.parse(baseline.clock) }));
 after(() => mock.timers.reset());

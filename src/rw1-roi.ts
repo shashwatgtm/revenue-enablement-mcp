@@ -27,9 +27,12 @@ const QUOTE_LEADS_COST = new RegExp(String.raw`${CONFIRMED_QUOTE}(?:\s+#\w+)?(?:
 const QUOTE_FOLLOWS_COST = new RegExp(String.raw`^\s*(?:per|under|from|as stated in)\s+(?:(?:the|our|a)\s+)?${CONFIRMED_QUOTE}`, 'i');
 const UNCONFIRMED_QUOTE = /\b(?:placeholders?|illustrative|hypothetical|for (?:example|planning)|planning (?:only|estimate)|draft quote|unsigned|unapproved|unconfirmed|unverified|budgetary|tentative|pending|estimate[ds]?|expired|(?:no|without|not)(?:\s+\w+){0,4}\s+(?:quote|order form)|(?:quote|order form).{0,50}\b(?:not|never)\s+(?:signed|approved|agreed|confirmed|accepted)|if)\b/i;
 const PAST_PERIOD = String.raw`(?:last|prior|previous)\s+(?:year|quarter|month|week)`;
+const INACTIVE_QUOTE = 'superseded|withdrawn|cancelled|canceled|void(?:ed)?';
+const PAST_QUOTE_STATUS = String.raw`(?:(?:was|is|has been)\s+)?(?:(?:from|dated|signed|approved|accepted|issued)\s+${PAST_PERIOD}|${INACTIVE_QUOTE}|no longer (?:valid|current)|not current)\b`;
 const PAST_QUOTE = new RegExp([
-  String.raw`\b(?:${PAST_PERIOD}(?:['’]s)?|old|outdated|prior|previous|historical|superseded|withdrawn)\s+(?:\w+\s+){0,3}(?:quote|order form)\b`,
-  String.raw`\b(?:quote|order form)\s+(?:(?:was|is|has been)\s+)?(?:(?:from|dated|signed|approved|accepted|issued)\s+${PAST_PERIOD}|superseded|withdrawn|no longer (?:valid|current)|not current)\b`,
+  String.raw`\b(?:${PAST_PERIOD}(?:['’]s)?|old|outdated|prior|previous|historical|${INACTIVE_QUOTE})\s+(?:\w+\s+){0,3}(?:quote|order form)\b`,
+  String.raw`\b(?:quote|order form)\s+${PAST_QUOTE_STATUS}`,
+  String.raw`(?:^|\b(?:but|however)\s+)(?:it|this|that)\s+${PAST_QUOTE_STATUS}`,
 ].join('|'), 'i');
 const RECURRING_CHARGE = /^\s*(?:\/\s*|(?:per|a|each)\s+)(?:week|month|quarter|year|seat|user|transaction)\b/i;
 
@@ -41,8 +44,8 @@ export function readQuotedImplementationCost(text: string): number | null {
     const matches = [...note.matchAll(IMPLEMENTATION_AMOUNT)];
     if (!matches.length) continue;
     // The next note can qualify the quote, even when it names no price of its own.
-    const context = `${note} ${notes[index + 1] ?? ''}`;
-    if (UNCONFIRMED_QUOTE.test(context) || PAST_QUOTE.test(context)) return null;
+    const quoteNotes = [note, notes[index + 1] ?? ''];
+    if (quoteNotes.some(quoteNote => UNCONFIRMED_QUOTE.test(quoteNote) || PAST_QUOTE.test(quoteNote))) return null;
     for (const match of matches) {
       const after = note.slice(match.index + match[0].length);
       if (RECURRING_CHARGE.test(after)) return null;

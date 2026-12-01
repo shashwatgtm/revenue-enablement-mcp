@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import { after, before, mock, test } from 'node:test';
+import { answerText, assertAnswerRules, call } from './helpers/field-evals.mjs';
+
+before(() => mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 1, 12) }));
+after(() => mock.timers.reset());
+
+async function answer(name, args) {
+  const result = await call(name, args);
+  const text = answerText(result);
+  assert.ok(!result.isError, text);
+  assertAnswerRules(text);
+  return text;
+}
+
+function section(text, heading) {
+  return text.split(`${heading}\n`)[1]?.split(/\n#{1,6} /)[0].trim() ?? '';
+}
+
+const product = 'FunnelDesk, an outbound sales engagement platform';
+const roi = {
+  customer_name: 'Northstar Payments', your_solution: product, primary_value_driver: 'cost_reduction',
+};
+
+test('ROI keeps avoided cost outside the quoted results and leaves buyer figures missing', async () => {
+  const result = 'A pilot reduced manual lead review from 5 hours to 2 hours';
+  const cost = 'Avoided cost: $48,000 a year in duplicate data fees';
+  const text = await answer('roi_business_case_builder', { ...roi, known_metrics: `${result}; ${cost}` });
+  const results = section(text, '## Results you quoted');
+  assert.ok(results.includes(result));
+  assert.doesNotMatch(results, /\$48,000/);
+  assert.match(text, /^\*\*Avoided cost as supplied:\*\* \$48,000 a year in duplicate data fees\.$/m);
+  assert.match(text, /No ROI percentage, payback period or headline return is shown/);
+});
+
+test('ROI leaves room for avoided cost even when no customer result was supplied', async () => {
+  const text = await answer('roi_business_case_builder', {
+    ...roi, known_metrics: 'Avoids an illustrative $48,000 a year in duplicate data fees',
+  });
+  assert.doesNotMatch(text, /## Results you quoted/);
+  assert.match(text, /^\*\*Avoided cost as supplied:\*\* Avoids an illustrative \$48,000 a year in duplicate data fees\.$/m);
+  assert.match(text, /No ROI percentage, payback period or headline return is shown/);
+});
+
+test('ROI separates avoided cost even when the buyer supplied figures for the calculation', async () => {
+  const text = await answer('roi_business_case_builder', {
+    ...roi, annual_value_estimate: 20000, solution_price: 10000,
+    known_metrics: 'A pilot reduced review time by 20%; $48,000 a year avoided',
+  });
+  const metrics = section(text, '### Customer-Provided Metrics');
+  assert.match(metrics.split('\n\n')[0], /reduced review time by 20%/);
+  assert.doesNotMatch(metrics.split('\n\n')[0], /\$48,000/);
+  assert.match(text, /^\*\*Avoided cost as supplied:\*\* \$48,000 a year avoided\.$/m);
+  assert.match(text, /\| \*\*ROI\*\* \| 100% \|/);
+});
+
+const kit = {
+  asset_type: 'roi_one_pager', champion_role: 'Head of Revenue Operations', target_stakeholder: 'CFO',
+  your_solution: product, budget_context: '$30,000 per year',
+};
+
+test('champion kit reads a stated return in the value points', async () => {
+  const text = await answer('champion_enablement_kit', {
+    ...kit, key_value_points: 'Finance expects a return of 1.6 times in the first year.',
+  });
+  const reported = section(text, '## Return');
+  assert.match(reported, /Finance expects a return of 1\.6 times in the first year/);
+  assert.doesNotMatch(reported, /No return figure is stated/);
+});
+
+test('champion kit reads a budget note that gives the return', async () => {
+  const text = await answer('champion_enablement_kit', {
+    ...kit, key_value_points: 'Shorter lead review',
+    budget_context: 'Annual subscription $30,000. Finance projects 18% ROI in year one.',
+  });
+  assert.match(section(text, '## Return'), /Finance projects 18% ROI in year one/);
+});
+
+test('champion kit reports a missing return even when there is a price', async () => {
+  const text = await answer('champion_enablement_kit', {
+    ...kit, key_value_points: 'Faster handoffs. ROI is still being measured.',
+  });
+  assert.match(section(text, '## Return'), /No return figure is stated/);
+});
+
+test('negotiation uses the rival quote in the buyer leverage instead of treating it as missing', async () => {
+  const quote = 'The buyer has a rival quote from Voxline at 3 cents per transaction, with platform fees included';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'discount_request', your_solution: 'Switchboard, a customer communications platform',
+    deal_value: 108000, buyer_leverage: `Procurement wants the same scope. ${quote}.`,
+  });
+  const response = section(text, '## Tactical Responses');
+  assert.ok(response.includes(`On the quote you shared ('${quote}')`));
+  assert.doesNotMatch(text, /the unverified alternative quote|competitor is \d+% cheaper/);
+});
+
+test('negotiation compares the scope and term of a direct absolute quote', async () => {
+  const quote = 'Voxline quoted USD 24000 per year for the same workflow and support';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product, deal_value: 30000, competitor_price: `${quote}.`,
+  });
+  const questions = section(text, '### Questions to Ask:');
+  assert.ok(questions.includes(`On the quote you shared ('${quote}')`));
+  assert.match(questions, /contract term/);
+  assert.doesNotMatch(text, /Competitor has lower price|a gap of \d+%/);
+});
+
+const map = {
+  deal_name: 'Northstar India rollout', your_solution: product,
+  current_stage: 'evaluation', target_close_date: '2026-12-18',
+};
+const regionQuestion = /Region context: Which region applies/;
+
+test('mutual action plan reads India when it appears only in the deal name', async () => {
+  const text = await answer('mutual_action_plan_generator', map);
+  assert.doesNotMatch(text, regionQuestion);
+  assert.match(text, /^### India$/m);
+});
+
+test('mutual action plan gives geographic requirements priority over the deal name', async () => {
+  const text = await answer('mutual_action_plan_generator', {
+    ...map, known_requirements: 'The UK team must approve the rollout.',
+  });
+  assert.doesNotMatch(text, regionQuestion);
+  assert.match(text, /^### UK(?:\s|$)/m);
+  assert.doesNotMatch(text, /^### India$/m);
+});
+
+test('mutual action plan still asks when the title has no affirmative region', async () => {
+  for (const deal_name of ['Northstar rollout', 'Northstar rollout outside India']) {
+    const text = await answer('mutual_action_plan_generator', { ...map, deal_name });
+    assert.match(text, regionQuestion);
+  }
+});

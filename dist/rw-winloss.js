@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.buildWinLoss = buildWinLoss;
+const missing_input_ts_1 = require("./missing-input.js");
 const input_evidence_ts_1 = require("./input-evidence.js");
 const text_signals_ts_1 = require("./text-signals.js");
 // Run 22 (writer rev-w3): win_loss_analyzer, rewritten. The product the user named is kept in the title, the write-up and the inputs table;
@@ -102,6 +103,11 @@ Confirm the buyer's actual decision and correct the selected outcome or notes be
     const P = (0, rw_common_ts_1.productOf)(solution, D);
     const name = P.name || P.ref;
     const isPortfolio = analysisType === 'deal_portfolio' || analysisType === 'loss_pattern';
+    if (isPortfolio && !multiple)
+        return (0, missing_input_ts_1.missingInput)('multiple_deals', 'the observed outcome and evidence for each deal to compare');
+    if (analysisType === 'single_deal' && !outcome && lossRead.state !== 'affirmed') {
+        return (0, missing_input_ts_1.missingInput)('deal_outcome', 'the actual decision the buyer made');
+    }
     const days = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'day' : 'days'}`;
     const q = (s) => `"${s.trim().replace(/^["“”]|["“”]$/g, '').replace(/[.]$/, '')}"`;
     const lowerRole = (t) => t.replace(/\b([A-Z])([a-z]+)\b/g, (_m, a, b) => `${a.toLowerCase()}${b}`);

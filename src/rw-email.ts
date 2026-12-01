@@ -427,9 +427,12 @@ export function buildEmailSequence(args: Record<string, unknown>, D: Deps, foote
   };
 
   // ---- the emails ----
+  const requested = args.num_emails as number | undefined;
+  if (requested != null && !Number.isInteger(requested)) return 'Supply the email count as a whole number.';
   const emails: string[] = [];
   const seenSentences = new Set<string>();
   const mail = (day: string, title: string, subject: string, paras: string[]) => {
+    if (requested != null && emails.length >= requested) return;
     const n = emails.length + 1;
     const seenQ = new Set<string>();
     const kept = dropRepeats(paras.filter(Boolean).filter((x) => { const k = x.split(': ').pop() || x; if (/\?$/.test(k)) { if (seenQ.has(k)) return false; seenQ.add(k); } return true; }), seenSentences);
@@ -628,8 +631,11 @@ export function buildEmailSequence(args: Record<string, unknown>, D: Deps, foote
   const sharpenBlock = sharpen.length ? `\n\n## To sharpen this, give:\n\nWhat was not given, and what each input would change:\n\n${sharpen.map((x) => `- ${x}`).join('\n')}` : '';
 
   const fixed = EMAIL_COUNTS[sequenceType] || emails.length;
-  const emailsText = args.num_emails !== undefined && args.num_emails !== null && args.num_emails !== '' ? (args.num_emails as number).toLocaleString('en-US') : `${fixed}`;
-  const fixedNote = args.num_emails !== undefined && args.num_emails !== null && args.num_emails !== '' ? `\n*This sequence type has ${fixed} emails and num emails is not used yet: add or remove emails to match the number you need.*` : '';
+  const fixedNote = requested === fixed
+    ? `\n*This sequence type has ${fixed} emails and num emails is not used yet: add or remove emails to match the number you need.*`
+    : requested != null && requested > emails.length
+      ? '\nThis sequence has no more prepared steps. Supply the purpose and timing for any additional emails.'
+      : '';
   const notes = ctx.v ? `\n\n---\n\n${sellerSw ? `### Sector notes: ${ctx.v.name}\n- The notes for this sector describe a software company's own customers, so they are left out for a buyer${indLow ? ` in ${indLow}` : ' in another industry'}.` : sectorBlock(ctx.v)}` : '';
   const solutionLine = solution.length <= 160 ? solution : P.label || clip(solution, 120);
   return `# ${TITLES[sequenceType] || sequenceType} Sequence
@@ -638,7 +644,7 @@ ${heldProof.length ? `**Evidence held:** Adverse or unconfirmed statements are n
 ## Target: ${persona ? `${persona}${indLow && !indInPersona ? ` in ${indLow}` : ''}` : indLow ? `buyers in ${indLow}` : 'not given'}
 ## Solution: ${solutionLine}
 ## Tone: ${tone}
-## Emails: ${emailsText}${fixedNote}
+## Emails: ${emails.length.toLocaleString('en-US')}${fixedNote}
 
 ${emails.join('\n\n---\n\n')}
 

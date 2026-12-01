@@ -2205,7 +2205,7 @@ function executePricingNegotiationGuide(args: Record<string, unknown>): string {
   const hasUnitPrice = /(?:\b(?:a|an|per)\s+|\/\s*)(?:minutes?|mins?|users?|seats?|months?|transactions?|calls?|invoices?)\b/i.test(competitorPrice);
   const hasQuoteDetail = hasSignedOrWrittenQuote || hasUnitPrice || QUOTED_AMOUNT.test(competitorPrice);
   const quoteWord = hasSignedOrWrittenQuote ? (/\bsigned\b/i.test(competitorPrice) ? 'signed quote' : 'written quote') : 'quote';
-  const cleanedCompetitorQuote = competitorPrice.trim().replace(/[.]+$/, '');
+  const cleanedCompetitorQuote = competitorPrice.trim().replace(/(?:\\?\.)+$/, '');
   const competitorQuestionsBlock = hasQuoteDetail
     ? [
         `1. "On the quote you shared ('${cleanedCompetitorQuote}'), what does the ${quoteWord} exclude across implementation, support tier, telephony or other add ons it names or omits?"`,

@@ -1,0 +1,21 @@
+{
+  "definitions": "45162a1ad444f1f6fe894f240e99edb6561959bac743cde7cd1984c84abe0a9d",
+  "serverInfo": {
+    "name": "revenue-enablement-mcp",
+    "version": "1.2.33"
+  },
+  "answers": {
+    "account_plan_builder": "27323e02136e80614c9ba023f551c25fa2f787a69e5f435cb73f1cd186f68c99",
+    "deal_strategy_coach": "0430d1498e312f287ddc4ed1752835b0331e17996723ae8e2f0726040ee74dea",
+    "discovery_question_bank": "740775ccdfbb56c53ea0965f5afd05ed67cdce452506ec09c9a5a257b42bc3e5",
+    "roi_business_case_builder": "1711b927a0223b9f3d8bf541bc7e22c388b79f24edb19901a409500cec7d1d27",
+    "mutual_action_plan_generator": "952663da164463577ef00733f5713a5f724bd6b4d6cbadacc1dfef0f63f056a1",
+    "win_loss_analyzer": "1c51fc8f16118a1d4e7d138636a3d8b8624fe959e903cbafa709a4133e1b1936",
+    "proposal_section_writer": "7172c54bdfedd75cf2fddfe2f9ec53a29af7403b316d6cadb9e07bda16d9085b",
+    "email_sequence_generator": "68b113cc6702b98dccc8497ea65abc57d4c06fa42e33a8191643685c0a769c6d",
+    "demo_script_builder": "0aae437f2aa21a519e3284995bad85dc2a9fc30dd65d5b519519c608a91cebd2",
+    "pricing_negotiation_guide": "aee3988a79fe25d23fc02c41cd46ed035214a362474a8195faf851aca3abb1a1",
+    "champion_enablement_kit": "4934901053441821df1179d163d7f523ae603de02095220335bff83aa87d182d",
+    "competitive_trap_setter": "80df6af363916e8e1f2d251c5c1a70c26b0b8a1da5dcd75b56c9a312451cce8e"
+  }
+}

@@ -6,7 +6,7 @@ import { sizeReading } from './text-signals.ts';
 // path with a buyer figure is unchanged and lives in index.ts). It reads as the business case laid out for this buyer: what the buyer pays (the arithmetic
 // on the user's own price), the cost lines the buyer's current way of working holds (each with its own question), what the quoted results tell you to
 // measure, and the questions for the driver chosen, worded for the buyer's industry and the seller's business model. What is missing is listed once, at the end.
-import { clip, describeWith, joinList, solutionBrief, parseProof, proofPhrase, proofSource, upperFirst } from './dealtext.ts';
+import { clip, describeWith, joinList, solutionBrief, parseProof, proofPhrase, proofSource, upperFirst, sentences, splitTopLevel } from './dealtext.ts';
 import { buyerContextFor } from './verticals.ts';
 import { briefOf, readModel, reframeSector, matchPart, namedParts, joinSplitClaims, shared, cleanBrief, sellerWords, cleanIndustry, industryFromTitle, lowerStart, modelWords, partsOf, quoted, readThreats, some, stripEnd, type Deps } from './rw1-common.ts';
 
@@ -21,6 +21,32 @@ const AVOIDED_COST_LABEL = /^(?:avoided costs?|costs? avoided|cost avoidance)\s*
 const AVOIDED_COST_WORDS = /\b(?:avoid(?:s|ed|ing)? (?:the |an? |estimated |future )?(?:costs?|spend|fees?|charges?|expenses?)|(?:costs?|spend|fees?|charges?|expenses?) (?:avoided|avoidance)|saves? the cost of|instead of paying|would otherwise cost)\b/i;
 const MONEY_AMOUNT = String.raw`(?:(?:[$€£₹]|\b(?:USD|EUR|GBP|INR))\s*\d[\d,.]*(?:\s*(?:[kmb]|thousand|million|billion|lakh|crore)\b)?|\b\d[\d,.]*\s+(?:dollars?|euros?|pounds?|rupees?)\b)`;
 const AVOIDED_MONEY = new RegExp(String.raw`\bavoid(?:s|ed|ing)?\s+(?:(?:an?|the|estimated|illustrative|about|roughly|up to|at least)\s+)*${MONEY_AMOUNT}|${MONEY_AMOUNT}(?:\s+(?:a year|per year|annually|was|were))*\s+avoided\b`, 'i');
+const IMPLEMENTATION_AMOUNT = /\bimplementation\s+(?:cost|fee|charge)\s*(?::|\b(?:of|is|at)\b)\s*(?:USD\s*\$?|\$)\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d,]|\.\d|\s*(?:\w{0,5}\s+)?(?:thousand|million|billion|lakhs?|crores?|[kmb]\b))/gi;
+const CONFIRMED_QUOTE = String.raw`\b(?:signed|accepted|approved|executed|confirmed|final)\s+(?:(?:written|vendor|supplier)\s+)?(?:quote|order form)\b`;
+const QUOTE_LEADS_COST = new RegExp(String.raw`${CONFIRMED_QUOTE}(?:\s+#\w+)?(?:\s*:\s*|\s+(?:lists|states|shows|specifies|includes|confirms|sets|has)\s+)(?:an?\s+|the\s+)?(?:one[- ]time\s+)?$`, 'i');
+const QUOTE_FOLLOWS_COST = new RegExp(String.raw`^\s*(?:per|under|from|as stated in)\s+(?:(?:the|our|a)\s+)?${CONFIRMED_QUOTE}`, 'i');
+const UNCONFIRMED_QUOTE = /\b(?:placeholders?|illustrative|hypothetical|for (?:example|planning)|planning (?:only|estimate)|draft quote|unsigned|unapproved|unconfirmed|unverified|budgetary|tentative|pending|estimate[ds]?|expired|(?:no|without|not)(?:\s+\w+){0,4}\s+(?:quote|order form)|(?:quote|order form).{0,50}\b(?:not|never)\s+(?:signed|approved|agreed|confirmed|accepted)|if)\b/i;
+const RECURRING_CHARGE = /^\s*(?:\/\s*|(?:per|a|each)\s+)(?:week|month|quarter|year|seat|user|transaction)\b/i;
+
+export function readQuotedImplementationCost(text: string): number | null {
+  const notes = splitTopLevel(text, /[;\n]/).flatMap(sentences);
+  const amounts = new Set<number>();
+  let confirmed = false;
+  for (const [index, note] of notes.entries()) {
+    const matches = [...note.matchAll(IMPLEMENTATION_AMOUNT)];
+    if (!matches.length) continue;
+    // The next note can qualify the amount, even when it names no price of its own.
+    if (UNCONFIRMED_QUOTE.test(note) || UNCONFIRMED_QUOTE.test(notes[index + 1] ?? '')) return null;
+    for (const match of matches) {
+      const after = note.slice(match.index + match[0].length);
+      if (RECURRING_CHARGE.test(after)) return null;
+      amounts.add(Number(match[1].replace(/,/g, '')));
+      if (QUOTE_LEADS_COST.test(note.slice(0, match.index)) || QUOTE_FOLLOWS_COST.test(after)) confirmed = true;
+    }
+  }
+  const [amount] = amounts;
+  return confirmed && amounts.size === 1 && Number.isFinite(amount) ? amount : null;
+}
 
 export function readRoiMetrics(text: string): { quotedMetrics: string; avoidedCostLines: string } {
   const quoted: string[] = [];

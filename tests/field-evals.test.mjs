@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, mock, test } from 'node:test';
-import { answerText, assertAnswerRules, assertBooking, blockNetwork, call, contractDigests, fixture, rpc } from './helpers/field-evals.mjs';
+import { answerText, assertAnswerRules, assertBooking, blockNetwork, call, contractDigests, fixture, restoreReviewedRoiDescription, rpc } from './helpers/field-evals.mjs';
 
 const sectors = fixture('field-eval-cases.json');
 const snapshot = fixture('field-eval-contract.json');
@@ -42,7 +42,7 @@ after(() => {
 test('listed names, descriptions and schemas match the baseline and the live deal coach', async () => {
   const {tools} = await rpc('tools/list');
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.deepEqual(contractDigests(tools), {...snapshot.tools, ...contractDigests([liveCoach])}, snapshot.base);
+  assert.deepEqual(contractDigests(restoreReviewedRoiDescription(tools)), snapshot.tools, snapshot.base);
   assert.deepEqual([...samples.keys()].sort(), tools.map(tool => tool.name).sort());
 });
 

@@ -53,7 +53,7 @@ import { answerBlocker, blockerLines, dealBlockerLines, blockerShort, roleFor, R
 import { buildAccountPlan } from './rw1-account.ts';
 import { buildMutualActionPlan } from './rw1-map.ts';
 import { concernOf, type ConcernId } from './concern-types.ts';
-import { buildRoiStructure, readRoiMetrics } from './rw1-roi.ts';
+import { buildRoiStructure, readQuotedImplementationCost, readRoiMetrics } from './rw1-roi.ts';
 import type { Deps as Rw1Deps } from './rw1-common.ts';
 import { buildDemoScript } from './rw-demo.ts';
 import { buildChampionKit } from './rw-champion.ts';
@@ -458,7 +458,7 @@ const tools: Record<string, Tool> = {
         },
         known_metrics: {
           type: 'string',
-          description: "Metrics the prospect shared, or results you can quote. Listed as reference points, never as the buyer's figures; to turn the buyer's figures into the value, give current annual cost and expected improvement percent, or annual value estimate. Format is text. For example, \"median approval time measured monthly\"."
+          description: "List prospect metrics or quoted results as reference points. For the first-year investment, also include the one-time implementation cost in USD from the current signed or approved quote. Keep its amount and quote status together. The buyer's value comes from current annual cost and expected improvement percent, or annual value estimate. Format is text."
         },
         current_annual_cost: {
           type: 'number',
@@ -1848,12 +1848,10 @@ ${EXAMPLES}
   // Run 18 D65 (display only; every calculation above keeps full precision): the printed totals are sums or differences of the
   // printed parts: Year 1 Total Investment = Solution Cost + Implementation, Total Quantified Value = the printed value parts
   // (one part, or four in "multiple" mode), Net Annual Benefit = Total Quantified Value - Annual Investment.
-  const quotes = knownMetrics.matchAll(/^Implementation cost:[ \t]*(?:USD[ \t]*|\$)[ \t]*(\d+(?:,\d{3})*(?:\.\d{1,2})?)[ \t]*$/gim);
-  const amounts = [...new Set(Array.from(quotes, quote => Number(quote[1].replace(/,/g, ''))))];
-  const implementationYear1 = amounts.length === 1 && Number.isFinite(amounts[0]) ? amounts[0] : null;
+  const implementationYear1 = readQuotedImplementationCost(knownMetrics);
   const year1Total = implementationYear1 === null ? null : printedSum([investment, implementationYear1]);
   const implementationGap = implementationYear1 === null
-    ? '\n\n' + missingInput('implementation cost', 'the quoted one time cost in known metrics as Implementation cost: USD followed by the amount')
+    ? '\n\n' + missingInput('implementation cost', 'the one-time implementation cost in USD and the signed or approved quote it comes from, together in known metrics')
     : '';
   const contextGaps = [
     ['company_size', 'the actual company size'],

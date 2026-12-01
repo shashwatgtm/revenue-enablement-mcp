@@ -115,6 +115,30 @@ test('negotiation leaves the rival quote missing when only the buyer budget is g
   assert.doesNotMatch(text, /On the quote you shared|a gap of \d+%/);
 });
 
+test('negotiation does not treat catalogue or sample prices as quotes for this deal', async () => {
+  for (const buyer_leverage of [
+    'The rival quoted $30,000 in a sample price sheet. The buyer has no actual quote for this deal.',
+    'The rival quoted EUR 8,100 in its catalogue.',
+    'The rival quoted GBP 7,300. That amount came from an example proposal.',
+    'The rival quoted SGD 12,900. The buyer has no actual quote for this deal.',
+  ]) {
+    const text = await answer('pricing_negotiation_guide', {
+      scenario: 'competitor_pricing', your_solution: product, buyer_leverage,
+    });
+    assert.match(text, /No competitor price was given/);
+    assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+  }
+});
+
+test('negotiation keeps a separate quote for this deal when the catalogue is also mentioned', async () => {
+  const quote = 'The rival quoted EUR 9,800 for the current rollout';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `The catalogue has a public rate card. ${quote}.`,
+  });
+  assert.ok(text.includes(`On the quote you shared ('${quote}')`));
+});
+
 test('negotiation does not assign our renewal budget to a rival quote', async () => {
   const text = await answer('pricing_negotiation_guide', {
     scenario: 'competitor_pricing', your_solution: product,
@@ -135,6 +159,37 @@ test('negotiation asks which quote to compare when buyer leverage describes two 
     assert.match(text, /No competitor price was given/);
     assert.doesNotMatch(text, /On the quote you shared/);
   }
+});
+
+const deal = { deal_name: 'Annual subscription', deal_stage: 'discovery' };
+
+test('deal strategy coach reports supplied and inferred deal currencies', async () => {
+  const amount = 125000;
+  const explicit = await answer('deal_strategy_coach', { ...deal, deal_value: amount, currency: 'INR' });
+  assert.ok(explicit.includes(`| **Deal Value** | ₹${amount / 100000} lakh |`));
+  assert.ok(explicit.includes(`worth ₹${amount / 100000} lakh`));
+
+  const inferred = await answer('deal_strategy_coach', { ...deal, deal_name: `${deal.deal_name} in EUR`, deal_value: amount });
+  assert.ok(inferred.includes(`| **Deal Value** | €${amount.toLocaleString('en-US')} |`));
+});
+
+test('deal strategy coach keeps missing and conflicting currencies explicit', async () => {
+  const amount = 15750;
+  const unspecified = await answer('deal_strategy_coach', { ...deal, deal_value: amount });
+  assert.ok(unspecified.includes(`| **Deal Value** | ${amount.toLocaleString('en-US')} (currency not supplied) |`));
+
+  const conflict = await answer('deal_strategy_coach', {
+    ...deal, deal_name: `${deal.deal_name} in GBP`, deal_value: amount, currency: 'USD',
+  });
+  assert.match(conflict, /currency to confirm: you chose USD, but the text mentions GBP/);
+  assert.doesNotMatch(conflict, /[$£]\s*\d/);
+
+  const missing = await answer('deal_strategy_coach', { ...deal, currency: 'USD' });
+  assert.ok(missing.includes('| **Deal Value** | MISSING |'));
+  assert.doesNotMatch(missing, /worth \$0/);
+
+  const zero = await answer('deal_strategy_coach', { ...deal, deal_value: 0, currency: 'USD' });
+  assert.ok(zero.includes('| **Deal Value** | $0 |'));
 });
 
 const map = {

@@ -1,22 +1,24 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { after, before, mock, test } from 'node:test';
 import { call, fixture, rpc } from './helpers/field-evals.mjs';
 
 // Hash the entire serialized MCP result, including every content part.
 const baseline = fixture('tool-faults-baseline.json');
+const liveInventory = JSON.parse(readFileSync(new URL('../docs/live-tools-list-20261201.json', import.meta.url), 'utf8')).result;
 const digest = result => createHash('sha256').update(JSON.stringify(result)).digest('hex');
 const changed = new Set([
-  'roi_business_case_builder', 'champion_enablement_kit', 'pricing_negotiation_guide', 'mutual_action_plan_generator',
+  'roi_business_case_builder', 'champion_enablement_kit', 'pricing_negotiation_guide', 'mutual_action_plan_generator', 'deal_strategy_coach',
 ]);
 const cases = fixture('round5-reader-cases.json').filter(({ tool }) => !changed.has(tool));
 
 before(() => mock.timers.enable({ apis: ['Date'], now: Date.parse(baseline.clock) }));
 after(() => mock.timers.reset());
 
-test('complete tool definitions match the sync branch and every other tool has a baseline', async () => {
+test('complete tool definitions match the captured live inventory and every other tool has a baseline', async () => {
   const list = await rpc('tools/list');
-  assert.equal(digest(list), baseline.toolsListSha256, baseline.base);
+  assert.deepEqual(list, liveInventory);
   assert.deepEqual(cases.map(({ tool }) => tool).sort(), list.tools.map(({ name }) => name).filter(name => !changed.has(name)).sort());
 });
 

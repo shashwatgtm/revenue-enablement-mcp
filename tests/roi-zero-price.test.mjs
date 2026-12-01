@@ -87,7 +87,7 @@ test("solution_price 0: every figure that divides by the price prints the not-co
 });
 
 test("solution_price 0: figures that do not divide by the price are computed with a price of 0", async () => {
-  const { text } = await call({ ...BASE, solution_price: 0, known_metrics: "Implementation cost: USD 0" });
+  const { text } = await call({ ...BASE, solution_price: 0, known_metrics: "The signed quote lists an implementation cost of USD 0" });
   assert.match(row(text, "**Implementation**"), /\| \$0 \| \$0 \| \$0 \|$/);
   assert.match(row(text, "**Total Investment**"), /\| \$0 \| \$0 \| \$0 \|$/);
   assert.match(row(text, "**Total Quantified Value**"), /\*\*\$100,000\*\*/);
@@ -108,7 +108,7 @@ test('solution_price "0" (text): read as a number by the input check, so it mean
 
 for (const price of [0.01, 1, 50000]) {
   test(`solution_price ${price}: supplied amounts are computed and formatted`, async () => {
-    const { isError, text } = await call({ ...BASE, solution_price: price, known_metrics: "Implementation cost: USD 0" });
+    const { isError, text } = await call({ ...BASE, solution_price: price, known_metrics: "The signed quote lists an implementation cost of USD 0" });
     assert.equal(isError, false);
     assert.doesNotMatch(text, /MISSING: implementation cost|not computed|Infinity|NaN|\d\.\d{6,}/);
     const amount = '$' + price.toLocaleString('en-US');

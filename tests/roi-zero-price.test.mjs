@@ -1,7 +1,6 @@
 // Run 15 (R15-12, owner decision D34): roi_business_case_builder and a solution_price of 0.
 // Omitted, null and 0 are told apart with explicit checks (not truthiness).
-//   omitted or null: today's labelled example price stays exactly as it is (byte-identical to the fixtures,
-//     which were saved from the production code, v1.2.13, before the fix).
+//   omitted or null: show the supplied value and request the actual solution price.
 //   0: the price is the user's input, so nothing divides by it: ROI, payback, the value/cost ratio and the ROI and
 //     payback of both sensitivity scenarios print "not computed: add your annual price"; figures that do not divide
 //     by the price are computed with a price of 0; no example price is used.
@@ -10,7 +9,6 @@
 // Run: node --test tests/roi-zero-price.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 const { default: handler } = await import(new URL("../netlify/functions/mcp.mjs", import.meta.url));
 
@@ -38,7 +36,6 @@ const BASE = { your_solution: "Helix ABM Platform", primary_value_driver: "produ
 // rests on example assumptions) and, where the example ROI is very high, a note to add the buyer's own figures.
 // Run 19 R19-36 (ledger B16-18): regenerated again; the only change is the revenue you give, labelled "(your input)" in the
 // Annual Revenue row (no longer "Est.") and in the revenue baseline line.
-const fixture = (name) => readFileSync(new URL("./fixtures/" + name, import.meta.url), "utf8");
 const row = (text, label) => {
   const line = text.split("\n").find((l) => l.includes(label));
   assert.ok(line, "no line with " + label);
@@ -46,19 +43,15 @@ const row = (text, label) => {
 };
 const NEEDS_PRICE = "not computed: add your annual price";
 
-test("solution_price omitted: the answer is byte-identical to today's (labelled example price)", async () => {
-  const { isError, text } = await call({ ...BASE });
-  assert.equal(isError, false);
-  assert.equal(text, fixture("roi-own-price-omitted.md"));
-  assert.match(row(text, "**Solution Cost**"), /\(not supplied\) \(Example figure: replace with your own\) \| \$10,000 \| \$10,000 \| \$10,000 \|/);
-  assert.match(row(text, "| **ROI** |"), /\| 900% \|/);
-});
-
-test("solution_price null: not refused, and read as omitted (the /mcp input check counts null as not given)", async () => {
-  const { isError, text } = await call({ ...BASE, solution_price: null });
-  assert.equal(isError, false);
-  assert.equal(text, fixture("roi-own-price-omitted.md"));
-});
+for (const solution_price of [undefined, null]) {
+  test(`solution_price ${solution_price}: wait for the actual price`, async () => {
+    const { isError, text } = await call({ ...BASE, solution_price });
+    assert.equal(isError, false);
+    assert.match(text, /^MISSING: solution price$/m);
+    assert.match(text, /\$100,000/);
+    assert.doesNotMatch(text, /\$10,000(?![\d,])|\| \*\*ROI\*\* \|/);
+  });
+}
 
 test("solution_price 0: the Solution Cost row shows $0 (your input) and no example price is used", async () => {
   const { isError, text } = await call({ ...BASE, solution_price: 0 });
@@ -94,9 +87,9 @@ test("solution_price 0: every figure that divides by the price prints the not-co
 });
 
 test("solution_price 0: figures that do not divide by the price are computed with a price of 0", async () => {
-  const { text } = await call({ ...BASE, solution_price: 0 });
+  const { text } = await call({ ...BASE, solution_price: 0, known_metrics: "Implementation cost: USD 0" });
   assert.match(row(text, "**Implementation**"), /\| \$0 \| \$0 \| \$0 \|$/);
-  assert.match(row(text, "**Total Investment**"), /\| \$0 \(Example figure: replace with your own\) \| \$0 \| \$0 \|$/);
+  assert.match(row(text, "**Total Investment**"), /\| \$0 \| \$0 \| \$0 \|$/);
   assert.match(row(text, "**Total Quantified Value**"), /\*\*\$100,000\*\*/);
   assert.match(row(text, "**Annual Investment**"), /\| \$0 \|$/);
   assert.match(row(text, "**Net Annual Benefit**"), /\$100,000 /);
@@ -113,15 +106,15 @@ test('solution_price "0" (text): read as a number by the input check, so it mean
   assert.equal(a.text, b.text);
 });
 
-for (const [price, file] of [[0.01, "roi-own-price-0.01.md"], [1, "roi-own-price-1.md"], [50000, "roi-own-price-50000.md"]]) {
-  test(`solution_price ${price}: figures are computed (none is "not computed"), no raw float, unchanged from today`, async () => {
-    const { isError, text } = await call({ ...BASE, solution_price: price });
+for (const price of [0.01, 1, 50000]) {
+  test(`solution_price ${price}: supplied amounts are computed and formatted`, async () => {
+    const { isError, text } = await call({ ...BASE, solution_price: price, known_metrics: "Implementation cost: USD 0" });
     assert.equal(isError, false);
-    assert.ok(!text.includes("not computed"), "a figure is not computed");
-    assert.ok(!/\d\.\d{6,}/.test(text), "a raw float is printed");
-    assert.ok(!/Infinity|NaN/.test(text));
-    assert.match(row(text, "**Solution Cost**"), /^\| \*\*Solution Cost\*\* \| \$/);
-    assert.equal(text, fixture(file));
+    assert.doesNotMatch(text, /MISSING: implementation cost|not computed|Infinity|NaN|\d\.\d{6,}/);
+    const amount = '$' + price.toLocaleString('en-US');
+    assert.ok(row(text, "**Solution Cost**").includes(`| ${amount} |`));
+    assert.ok(row(text, "**Total Investment**").includes(`| ${amount} |`));
+    assert.match(row(text, "| **ROI** |"), /\| \d[\d,.]*% \|/);
   });
 }
 

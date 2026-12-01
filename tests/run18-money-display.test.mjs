@@ -57,6 +57,7 @@ const roiProblems = (label, text, driver) => {
   for (const t of badTokens(text)) bad.push(`${label}: money token with a decimal count other than 2: ${t}`);
   // Run 42 (owner approval, 17 October 2026): without a buyer figure no ROI table is printed at all; such an answer must show no ROI row.
   if (/No ROI percentage, payback period or headline return is shown/.test(text)) { if (tableRow(text, "ROI")) bad.push(`${label}: an ROI row without a buyer figure`); return bad; }
+  if (/^MISSING: solution price$/m.test(text)) { if (tableRow(text, "ROI")) bad.push(`${label}: an ROI row without the annual price`); return bad; }
   const sol = tableRow(text, "Solution Cost"), imp = tableRow(text, "Implementation"), tot = tableRow(text, "Total Investment");
   if (!sol || !imp || !tot) { bad.push(`${label}: Investment Summary rows missing`); return bad; }
   const s = firstCents(sol[2]), i = firstCents(imp[2]), t1 = firstCents(tot[2]);
@@ -118,11 +119,10 @@ test("P05-REV-01: price 0.555, productivity, revenue 2,000,000: Net Annual Benef
 });
 
 test("N1: Year 1 Total Investment is the printed Solution Cost plus the printed Implementation (productivity, revenue 10,000,000)", async () => {
-  const want = { 1: "$1.15", 4: "$4.60", 6: "$6.90", 6.66: "$7.66", 7: "$8" };
-  for (const [p, total] of Object.entries(want)) {
-    const t = await call("roi_business_case_builder", { your_solution: "Helix ABM Platform", primary_value_driver: "productivity", annual_revenue: 10000000, solution_price: Number(p), annual_value_estimate: 100000 });
-    assert.equal(tableRow(t, "Total Investment")[2], total + " (Example figure: replace with your own)", "price " + p);
-    assert.deepEqual(roiProblems("price " + p, t, "productivity"), []);
+  for (const [price, cost, total] of [[1, 0.15, "$1.15"], [4, 0.60, "$4.60"], [6, 0.90, "$6.90"], [6.66, 1, "$7.66"], [7, 1, "$8"]]) {
+    const t = await call("roi_business_case_builder", { your_solution: "Helix ABM Platform", primary_value_driver: "productivity", annual_revenue: 10000000, solution_price: price, annual_value_estimate: 100000, known_metrics: `Implementation cost: USD ${cost}` });
+    assert.equal(tableRow(t, "Total Investment")[2], total, "price " + price);
+    assert.deepEqual(roiProblems("price " + price, t, "productivity"), []);
   }
 });
 
@@ -156,7 +156,8 @@ test("zero price and zero employees are unchanged", async () => {
   const z = await call("roi_business_case_builder", { your_solution: "ABM", primary_value_driver: "productivity", annual_revenue: 10000000, solution_price: 0, annual_value_estimate: 100000 });
   assert.match(z, /\| \*\*Solution Cost\*\* \| \$0 \(your input\) \| \$0 \(your input\) \| \$0 \(your input\) \|/);
   assert.match(z, /\| \*\*ROI\*\* \| not computed: add your annual price \|/);
-  assert.match(z, /\| \*\*Total Investment\*\* \| \$0 \(Example figure/);
+  assert.match(z, /^MISSING: implementation cost$/m);
+  assert.match(z, /\| \*\*Total Investment\*\* \| MISSING \| \$0 \| \$0 \|/);
   const e = await call("roi_business_case_builder", { your_solution: "ABM", primary_value_driver: "cost_reduction", annual_revenue: 5000000, employee_count: 0, solution_price: 50000 });
   // Run 42: no example cost model, so a 0 employee count prints no impacted employees, no saving and no payback.
   assert.match(e, /\| \*\*Employees\*\* \| 0 \(your input\) \|/);

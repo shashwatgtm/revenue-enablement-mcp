@@ -20,12 +20,13 @@ after(() => mock.timers.reset());
 
 test('complete tool definitions match the captured live inventory and every other tool has a baseline', async () => {
   const list = await rpc('tools/list');
-  assert.equal(digest({ ...list, tools: restoreReviewedRoiDescription(list.tools) }), baseline.toolsListSha256, baseline.base);
+  assert.deepEqual({ ...list, tools: restoreReviewedRoiDescription(list.tools) }, liveInventory);
   assert.deepEqual(cases.map(({ tool }) => tool).sort(), list.tools.map(({ name }) => name).filter(name => !changed.has(name)).sort());
 });
 
 for (const { tool, args } of cases) {
   test(`${tool} returns the same bytes as the sync branch`, async () => {
-    assert.equal(digest(await call(tool, args)), baseline.resultSha256[tool], baseline.base);
+    const complete = tool === 'deal_strategy_coach' ? { ...args, currency: 'USD' } : args;
+    assert.equal(digest(await call(tool, complete)), baseline.resultSha256[tool], baseline.base);
   });
 }

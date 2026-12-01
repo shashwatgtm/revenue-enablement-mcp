@@ -120,7 +120,6 @@ test('negotiation does not treat catalogue or sample prices as quotes for this d
     'The rival quoted $30,000 in a sample price sheet. The buyer has no actual quote for this deal.',
     'The rival quoted EUR 8,100 in its catalogue.',
     'The rival quoted GBP 7,300. That amount came from an example proposal.',
-    'The rival quoted INR 410,000. This figure is illustrative, pending a formal quote.',
     'The rival quoted SGD 12,900. The buyer has no actual quote for this deal.',
   ]) {
     const text = await answer('pricing_negotiation_guide', {

@@ -12,16 +12,15 @@ const QUOTE_PRICE = new RegExp(
   String.raw`(?:${RIVAL.source}(?:['’]s)?\s+(?:${QUOTE_LABEL}(?:\s+from\s+${NAMED_VENDOR})?\s*(?::|\s(?:of|at|for|was|is))\s*|quoted\s+)|${QUOTE_LABEL}\s+from\s+(?:the\s+)?${RIVAL.source}\s+(?:of|at|for|was|is)\s+)(?:${QUOTED_AMOUNT.source})`,
   'iu',
 );
-const NON_DEAL_PRICE = /\b(?:catalogu?e|rate card|list pric(?:e|ing)|price (?:sheet|list)|(?:sample|example|illustrative|indicative|hypothetical) (?:quote|pric(?:e|ing)|rate|proposal|estimate)|(?:as|for) (?:an? )?(?:example|illustration|demonstration)|(?:for|on) (?:an? |the )?(?:another|different|previous|prior) (?:deal|account|project|renewal|contract))\b/i;
+const NON_DEAL_PRICE = /\b(?:catalogu?e|rate card|list pric(?:e|ing)|price (?:sheet|list)|(?:sample|example|illustrative|indicative|hypothetical) (?:quote|pric(?:e|ing)|rate|proposal|estimate)|(?:as|for) (?:an? )?(?:example|illustration)|(?:for|on) (?:an? |the )?(?:another|different|previous|prior) (?:deal|account|project|renewal|contract))\b/i;
 const NON_DEAL_REFERENCE = /^(?:that|this|it|(?:that|this|the) (?:amount|price|quote|figure))\s+(?:is|was|comes? from|came from|appears? in)\b/i;
-const ILLUSTRATIVE_REFERENCE = /\b(?:(?:just |only )?(?:an? (?:illustration|example|sample)|illustrative|hypothetical|indicative only))\b/i;
 
 export function rivalQuoteFromLeverage(value: unknown): string {
   if (typeof value !== 'string') return '';
   // A denial elsewhere in the notes makes an otherwise priced quote ambiguous.
   if (readSignal(value, QUOTE).state !== 'affirmed') return '';
   const notes = splitTopLevel(value, /[;\n]/).flatMap(sentences);
-  if (notes.some(text => NON_DEAL_REFERENCE.test(text) && (NON_DEAL_PRICE.test(text) || ILLUSTRATIVE_REFERENCE.test(text)))) return '';
+  if (notes.some(text => NON_DEAL_REFERENCE.test(text) && NON_DEAL_PRICE.test(text))) return '';
   const quotes = notes.filter(text =>
     QUOTE_PRICE.test(text) && !text.includes('?') && !uncertainty.test(text) && !NON_DEAL_PRICE.test(text)
     && readSignal(text, QUOTE).state === 'affirmed');

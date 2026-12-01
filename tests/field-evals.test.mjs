@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, mock, test } from 'node:test';
-import { answerText, assertAnswerRules, assertBooking, blockNetwork, call, contractDigests, fixture, rpc } from './helpers/field-evals.mjs';
+import { answerText, assertAnswerRules, assertBooking, blockNetwork, call, contractDigests, fixture, restoreReviewedRoiDescription, rpc } from './helpers/field-evals.mjs';
 
 const sectors = fixture('field-eval-cases.json');
 const snapshot = fixture('field-eval-contract.json');
@@ -39,7 +39,7 @@ after(() => {
 test('listed names, descriptions and complete schemas match the base commit', async () => {
   const {tools} = await rpc('tools/list');
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.deepEqual(contractDigests(tools), snapshot.tools, snapshot.base);
+  assert.deepEqual(contractDigests(restoreReviewedRoiDescription(tools)), snapshot.tools, snapshot.base);
   assert.deepEqual([...samples.keys()].sort(), tools.map(tool => tool.name).sort());
 });
 

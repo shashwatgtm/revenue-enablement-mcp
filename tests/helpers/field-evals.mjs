@@ -9,6 +9,18 @@ export function fixture(filename) {
   return JSON.parse(readFileSync(new URL('../fixtures/' + filename, import.meta.url), 'utf8'));
 }
 
+export function restoreReviewedRoiDescription(tools) {
+  const live = JSON.parse(readFileSync(new URL('../../docs/live-tools-list-20261201.json', import.meta.url), 'utf8'));
+  const field = 'known_metrics';
+  const name = 'roi_business_case_builder';
+  const reviewed = live.result.tools.find(tool => tool.name === name).inputSchema.properties[field].description;
+  const copy = structuredClone(tools);
+  const property = copy.find(tool => tool.name === name).inputSchema.properties[field];
+  assert.match(property.description, /implementation cost in USD from the current signed or approved quote/);
+  property.description = reviewed;
+  return copy;
+}
+
 export function blockNetwork() {
   const attempts = [];
   function blocked() {

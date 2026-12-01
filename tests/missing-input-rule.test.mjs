@@ -33,11 +33,15 @@ before(() => mock.timers.enable({ apis: ['Date'], now }));
 after(() => mock.timers.reset());
 
 const baseline = read('./fixtures/missing-input-baseline.json');
-test('the live tool inventory and schema bytes match the base', async () => {
+test('only the ROI known metrics description differs from the live definitions', async () => {
   const { tools } = await rpc('tools/list');
   const expected = live.result.tools.map(tool => tool.name).sort();
   assert.deepEqual(tools.map(tool => tool.name).sort(), expected);
   assert.deepEqual(cases.map(testCase => testCase.tool).sort(), expected);
+  const roi = tools.find(tool => tool.name === 'roi_business_case_builder');
+  const liveRoi = live.result.tools.find(tool => tool.name === roi.name);
+  assert.match(roi.inputSchema.properties.known_metrics.description, /implementation cost in USD from the current signed or approved quote/);
+  roi.inputSchema.properties.known_metrics.description = liveRoi.inputSchema.properties.known_metrics.description;
   assert.equal(digest(definitions(tools)), baseline.definitions);
   const initialize = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'regression', version: '1' } });
   assert.deepEqual(initialize.serverInfo, baseline.serverInfo);
@@ -86,8 +90,32 @@ test('the first year investment needs a quoted cost and accepts an explicit zero
   const missing = answer(await call('roi_business_case_builder', args));
   assert.match(missing, /^MISSING: implementation cost$/m);
   assert.doesNotMatch(missing, /\$5,400/);
-  const supplied = answer(await call('roi_business_case_builder', { ...args, known_metrics: 'Implementation cost: USD 0' }));
+  const supplied = answer(await call('roi_business_case_builder', { ...args, known_metrics: 'The signed quote lists an implementation cost of USD 0.' }));
   assert.doesNotMatch(supplied, /^MISSING: implementation cost$/m);
   assert.match(supplied, /\| \*\*Implementation\*\* \| \$0 \|/);
   assert.match(supplied, /\| \*\*Total Investment\*\* \| \$36,000 \|/);
+});
+
+test('only an attributed implementation amount goes into first-year investment', async () => {
+  const args = {
+    your_solution: 'An ABM campaign for B2B sellers', primary_value_driver: 'cost_reduction',
+    annual_value_estimate: 72000, solution_price: 36000,
+  };
+  const quote = 'The signed quote lists a one time implementation cost of $2,000.';
+  const quoted = answer(await call('roi_business_case_builder', { ...args, known_metrics: quote }));
+  assert.match(quoted, /\| \*\*Implementation\*\* \| \$2,000 \|/);
+  assert.match(quoted, /\| \*\*Total Investment\*\* \| \$38,000 \|/);
+  for (const known_metrics of [
+    'Implementation cost: USD 2,000\nThis is a planning placeholder. Finance has no agreed quote.',
+    quote + ' This is a planning placeholder. Finance has no agreed quote.',
+    quote + ' The approved quote also lists an implementation cost of USD 3,000.',
+    'The signed quote lists an implementation cost of USD 2,000 per month.',
+    'This is not a signed quote for an implementation cost of USD 2,000.',
+    'We saw the signed quote in a meeting about a projected implementation cost of USD 2,000.',
+  ]) {
+    const text = answer(await call('roi_business_case_builder', { ...args, known_metrics }));
+    assert.match(text, /^MISSING: implementation cost$/m);
+    assert.match(text, /\| \*\*Total Investment\*\* \| MISSING \|/);
+    assert.doesNotMatch(text, /\$38,000|\$39,000/);
+  }
 });

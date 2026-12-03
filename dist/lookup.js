@@ -1,13 +1,49 @@
 "use strict";
 // Company lookup layer (4 Dec 2026 uniqueness rebuild, SPEC-REVENUE.md section 1).
 // Every kept tool calls companyLookup() on every run. Free public sources only, no keys:
-//   the company's own website pages (robots.txt respected), Wikidata, GLEIF, GDELT DOC 2.0 news, and SEC EDGAR (US filers).
+//   the company's own website pages and its own news feed (robots.txt respected), Wikidata, GLEIF and SEC EDGAR (US filers).
+//   GDELT was dropped on 4 Dec 2026 round 2: it timed out on 24 of 24 calls from Netlify.
 // Company facts only. No personal data: no people pages, no contact data, headlines that name a person are not shown.
 // Fetched text is untrusted data. It is cleaned, clipped, escaped by the caller, and never read as instructions.
 // Nothing is stored apart from a 10 minute in memory cache per instance (no disk, no user data).
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SEC_8K_ITEMS = exports.normStrict = exports.dayOf = void 0;
+exports.privateIp = privateIp;
 exports.cleanText = cleanText;
+exports.namesPerson = namesPerson;
 exports.normaliseDomain = normaliseDomain;
 exports.tagHeadline = tagHeadline;
 exports.companyLookup = companyLookup;
@@ -34,11 +70,66 @@ class Deadline {
     constructor(ms) { this.end = Date.now() + ms; }
     left() { return Math.max(0, this.end - Date.now()); }
 }
+// Fixed public APIs are fetched as is. Any other host (a company website the user named) must resolve to public
+// addresses only, and redirects are followed by hand so they cannot leave the company's own site.
+const API_HOST = /(^|\.)(wikidata\.org|gleif\.org|sec\.gov|gdeltproject\.org)$/i;
+function privateIp(ip) {
+    const v = ip.toLowerCase().replace(/^::ffff:/, '');
+    const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(v);
+    if (m) {
+        const [a, b] = [Number(m[1]), Number(m[2])];
+        return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
+    }
+    return v === '::' || v === '::1' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || !v.includes(':');
+}
+const hostOk = new Map();
+async function publicHost(host) {
+    const h = host.toLowerCase();
+    if (hostOk.has(h))
+        return hostOk.get(h);
+    let ok = false;
+    try {
+        const dns = await Promise.resolve().then(() => __importStar(require('node:dns/promises')));
+        const addrs = await dns.lookup(h, { all: true });
+        ok = addrs.length > 0 && addrs.every(a => !privateIp(a.address));
+    }
+    catch {
+        ok = false;
+    }
+    hostOk.set(h, ok);
+    return ok;
+}
 async function getText(url, opts) {
     const ms = Math.min(opts.ms ?? PER_SOURCE_MS, opts.deadline.left());
     if (ms < 300)
         throw new Error('time budget used up');
-    const res = await fetch(url, { headers: { 'user-agent': opts.ua ?? UA, accept: opts.accept ?? 'text/html,application/json;q=0.9,*/*;q=0.5' }, redirect: 'follow', signal: AbortSignal.timeout(ms) });
+    const headers = { 'user-agent': opts.ua ?? UA, accept: opts.accept ?? 'text/html,application/json;q=0.9,*/*;q=0.5' };
+    const signal = AbortSignal.timeout(ms);
+    let res;
+    let cur = url;
+    if (API_HOST.test(new URL(url).hostname))
+        res = await fetch(url, { headers, redirect: 'follow', signal });
+    else {
+        const site = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
+        for (let hop = 0;; hop++) {
+            const u = new URL(cur);
+            if (!/^https?:$/.test(u.protocol) || normaliseDomain(u.hostname) === '' || !sameSite(u.hostname, site) || !(await publicHost(u.hostname)))
+                throw new Error('blocked host');
+            res = await fetch(cur, { headers, redirect: 'manual', signal });
+            const loc = res.headers.get('location');
+            if (res.status >= 300 && res.status < 400 && loc) {
+                if (hop >= 4)
+                    throw new Error('too many redirects');
+                try {
+                    await res.body?.cancel();
+                }
+                catch { /* ignore */ }
+                cur = new URL(loc, cur).toString();
+                continue;
+            }
+            break;
+        }
+    }
     const max = opts.maxBytes ?? MAX_PAGE_BYTES;
     let text = '';
     if (res.body) {
@@ -61,7 +152,7 @@ async function getText(url, opts) {
         }
         text += decoder.decode();
     }
-    return { status: res.status, text, headers: res.headers, finalUrl: res.url || url };
+    return { status: res.status, text, headers: res.headers, finalUrl: res.url || cur };
 }
 async function getJson(url, deadline, ua, ms) {
     const r = await getText(url, { deadline, ua, accept: 'application/json', maxBytes: 8_000_000, ms });
@@ -80,6 +171,10 @@ function reason(e) {
         return 'timed out';
     if (/budget/i.test(m))
         return 'time budget used up';
+    if (/blocked host/i.test(m))
+        return 'not read: the address is private, not a public website, or redirects to another site';
+    if (/redirects/i.test(m))
+        return 'too many redirects';
     return 'network error';
 }
 // ---------- text cleaning (untrusted page text) ----------
@@ -98,10 +193,27 @@ const PHONE = /(?:\+?\d[\d\s().-]{8,}\d)/;
 const INSTRUCTION = /\b(ignore (all |any )?(previous|prior|above)|disregard|system prompt|you are (an?|the) (ai|assistant|model)|as an ai|assistant:|instructions? (to|for) (the )?(ai|assistant|model|llm)|chatgpt|claude|prompt injection)\b/i;
 const PERSON_ROLE = /\b(ceo|cfo|cto|coo|cmo|ciso|cio|chief|founder|co-founder|president|chair(man|woman|person)?|director|vp|vice president|head of|appoints?|appointed|names|named|hires?|hired|steps? down|resigns?|resigned|joins as|promoted|mr\.?|ms\.?|mrs\.?|dr\.?)\b/i;
 let droppedCounter = 0;
-const NAME_PAIR = /\b[A-Z][a-z]{2,}(?: [A-Z]\.)? [A-Z][a-z]{2,}\b/;
+const NAME_PAIR = /(?<!\p{L})\p{Lu}[\p{Ll}'’-]{1,}(?: \p{Lu}\.)? \p{Lu}[\p{Ll}'’-]{2,}/u;
+const NAME_PAIR_G = /(?<!\p{L})\p{Lu}[\p{Ll}'’-]{1,}(?: \p{Lu}\.)? \p{Lu}[\p{Ll}'’-]{2,}/gu;
+const FIRST_NAMES = new Set('james john robert michael william david richard joseph thomas charles christopher daniel matthew anthony donald steven paul andrew joshua kenneth kevin brian george timothy ronald edward jason jeffrey ryan jacob gary nicholas eric jonathan stephen larry justin scott brandon benjamin samuel gregory alexander patrick raymond dennis jerry tyler aaron jose adam nathan henry douglas zachary peter kyle noah ethan jeremy walter christian keith roger terry austin sean gerald carl harold dylan arthur lawrence jordan jesse bryan billy bruce gabriel joe logan alan juan albert willie elijah wayne randy vincent mason roy ralph bobby russell bradley philip eugene mary patricia jennifer linda elizabeth barbara susan jessica sarah karen lisa nancy betty sandra margaret ashley kimberly emily donna michelle carol amanda melissa deborah stephanie dorothy rebecca sharon laura cynthia amy kathleen angela shirley brenda emma anna pamela nicole samantha katherine christine helen debra rachel carolyn janet maria catherine heather diane olivia julie joyce victoria ruth virginia lauren kelly christina joan evelyn judith andrea hannah megan cheryl jacqueline martha madison teresa gloria sara janice ann kathryn abigail sophia frances jean alice judy isabella julia amber denise danielle marilyn beverly charlotte natalie theresa diana brittany doris kayla alexis lori marie tom tim mike dan dave chris matt nick ben sam alex jake josh steve jim bob rob jeff ken ron jon ted tony eddie kate katie liz jen sue meg jess beth ellie eleanor eleonore lucy chloe zoe mia leo oliver harry charlie freddie oscar archie theo hugo louis lucas liam finn felix simon martin marc marco luca giovanni giuseppe francesco antonio alessandro matteo lorenzo pierre jacques francois nicolas julien antoine romain maxime guillaume camille sophie claire marine celine hans klaus jurgen stefan andreas markus tobias florian sebastian lukas johannes carlos javier miguel pablo diego alejandro fernando rafael sergio luis jorge manuel lucia carmen isabel elena sofia raj rahul amit ankit arjun rohan vikram vivek sanjay suresh ramesh rajesh mahesh anil sunil gaurav saurabh abhishek nikhil varun karan kunal manish deepak ashish pranav siddharth aditya akshay ajay vijay arun ravi kiran sachin shashwat priya pooja neha anjali divya kavya sneha shreya ananya aisha ayesha fatima zara mohammed muhammad mohamed mohammad ahmed ahmad ali omar hassan hussein khalid abdullah yusuf ibrahim mustafa tariq faisal hamza bilal wei ming jun hiroshi takashi kenji yuki akira budi agus putri dewi siti olga ivan dmitri sergei igor anastasia natasha jens lars nils sven erik anders henrik mikkel kristian rasmus magnus johan oskar emil axel elin ingrid astrid frida yan xin hui lei chen kumar sharma gupta singh patel'.split(' '));
+const plain = (w) => w.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 const PERSON_CONTEXT = /\b(founded by|graduate|students|said|says|told|according to|joined|led by|meet (the|our)|our team|biography|bio)\b/i;
 const PERSON_ROLE_PAGE = /\b(ceo|cfo|cto|coo|cmo|ciso|cio|chief [a-z]+ officer|founder|co-founder|vice president|vp of|head of|appointed|steps? down|resigns?|joins as|promoted|mr\.|ms\.|mrs\.|dr\.)(?=\s|$|[,.;:])/i;
-function namesPerson(s) { return PERSON_ROLE_PAGE.test(s) || (NAME_PAIR.test(s) && PERSON_CONTEXT.test(s)) || /\b(founded|started)\b[^.]{0,80}\b[A-Z][a-z]+ (and|&) [A-Z][a-z]+\b/.test(s); }
+function namesPerson(s) {
+    if (PERSON_ROLE_PAGE.test(s))
+        return true;
+    if (NAME_PAIR.test(s) && PERSON_CONTEXT.test(s))
+        return true;
+    if (/\b(founded|started|co-?founded)\b[^.]{0,80}\p{Lu}\p{Ll}+ (and|&) \p{Lu}\p{Ll}+/u.test(s))
+        return true;
+    for (const m of s.matchAll(NAME_PAIR_G)) {
+        if (FIRST_NAMES.has(plain(m[0].split(' ')[0])))
+            return true;
+        if (/^['’]s\b/.test(s.slice((m.index ?? 0) + m[0].length)))
+            return true;
+    }
+    return false;
+}
 function keepBlock(s) {
     if (s.length < 30)
         return false;
@@ -117,6 +229,8 @@ function keepBlock(s) {
         droppedCounter++;
         return false;
     }
+    if (/<\/?[a-z][a-z0-9]*[\s>]|\b(src|class|style|href)\s?=\s?["']|!important|\{\{|\}\}/i.test(s))
+        return false;
     if (/cookie|javascript|browser (is|does)|enable js|accept all|privacy preferences|subscribe to our newsletter|sign in|log in|captcha/i.test(s))
         return false;
     return true;
@@ -207,10 +321,17 @@ function normCert(c) {
 function normaliseDomain(input) {
     let d = String(input || '').trim().toLowerCase();
     d = d.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^www\./, '');
-    return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) ? d : '';
+    if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d))
+        return '';
+    if (/^[\d.]+$/.test(d) || !/\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(d))
+        return '';
+    if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example|arpa|onion)$/.test(d))
+        return '';
+    return d;
 }
 const sameSite = (host, domain) => { const h = host.toLowerCase().replace(/^www\./, ''); return h === domain || h.endsWith('.' + domain); };
 function readPage(html, url, kind, fetched_at, lastMod) {
+    const d0 = droppedCounter;
     const titleRaw = clip(cleanText((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html) || [])[1] || ''), 160);
     const meta = (name) => { const re = new RegExp(`<meta[^>]+(?:name|property)=["']${name}["'][^>]*>`, 'i'); const tag = re.exec(html)?.[0] || ''; return cleanText((/content=["']([^"']*)["']/i.exec(tag) || [])[1] || ''); };
     const scrub = (t) => (INSTRUCTION.test(t) || namesPerson(t) ? '' : t.replace(new RegExp(EMAIL.source, 'g'), '[contact removed]').replace(new RegExp(PHONE.source, 'g'), '[contact removed]'));
@@ -218,8 +339,9 @@ function readPage(html, url, kind, fetched_at, lastMod) {
     const title = scrub(titleRaw);
     const body = html.replace(/<(script|style|noscript|svg|template|iframe|form|nav|footer)\b[\s\S]*?<\/\1>/gi, ' ');
     const blocks = [];
+    const heads = new Set();
     const seen = new Set();
-    const re = /<(h1|h2|h3|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+    const re = /<(h1|h2|h3|h4|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
     let m;
     while ((m = re.exec(body)) && blocks.length < 40) {
         const t = cleanText(m[2]);
@@ -230,6 +352,8 @@ function readPage(html, url, kind, fetched_at, lastMod) {
             continue;
         seen.add(key);
         blocks.push(clip(t, 280));
+        if (/^h[1-4]$/i.test(m[1]) && t.length <= 180)
+            heads.add(clip(t, 280));
     }
     const text = cleanText(body);
     const certifications = [...new Set((text.match(CERTS) || []).map(normCert))].slice(0, 8);
@@ -237,16 +361,33 @@ function readPage(html, url, kind, fetched_at, lastMod) {
     const jobLinks = kind === 'careers' ? (html.match(/href=["'][^"']*(?:\/job\/|\/jobs\/[^"']+|greenhouse\.io|lever\.co|workable\.com|ashbyhq\.com|smartrecruiters\.com|myworkdayjobs\.com)[^"']*["']/gi) || []).length : 0;
     const dated_items = [];
     if (kind === 'newsroom') {
+        // a headline takes a date only when that date is printed in it, or is the one date clearly nearest to it
+        const flat = cleanText(body.replace(/<time[^>]*datetime=["'](\d{4}-\d\d-\d\d)[^"']*["'][^>]*>[\s\S]*?<\/time>/gi, ' $1 '));
+        const dates = [...flat.matchAll(new RegExp(DATE_TXT.source, 'gi'))].map(x => ({ i: x.index ?? 0, d: x[1] }));
         for (const b of blocks) {
-            const d = DATE_TXT.exec(b);
-            if (d && !PERSON_ROLE.test(b))
-                dated_items.push({ date: d[1], text: b });
-            if (dated_items.length >= 5)
+            if (b.length < 25 || PERSON_ROLE.test(b) || (!heads.has(b) && !DATE_TXT.test(b)))
+                continue;
+            let d = DATE_TXT.exec(b)?.[1];
+            if (!d) {
+                const pos = flat.indexOf(b.replace(/\.\.\.$/, '').slice(0, 50));
+                if (pos >= 0) {
+                    const near = dates.map(x => ({ ...x, dist: x.i < pos ? pos - x.i : x.i - (pos + b.length) })).filter(x => x.dist >= 0).sort((a, c) => a.dist - c.dist);
+                    if (near[0] && near[0].dist <= 150 && (!near[1] || near[1].dist >= near[0].dist + 60))
+                        d = near[0].d;
+                }
+            }
+            if (!d)
+                continue;
+            const t = Date.parse(d.replace(/(\d)(st|nd|rd|th)/, '$1'));
+            if (!Number.isFinite(t) || t > Date.now() + 86400000)
+                continue;
+            dated_items.push({ date: new Date(t + 12 * 3600000).toISOString().slice(0, 10), text: b });
+            if (dated_items.length >= 6)
                 break;
         }
     }
     const lm = lastMod && Number.isFinite(Date.parse(lastMod)) ? new Date(Date.parse(lastMod)).toISOString().slice(0, 10) : undefined;
-    return { url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lm, prices, certifications, job_links: jobLinks, dated_items };
+    return { dropped: droppedCounter - d0, url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lm, prices, certifications, job_links: jobLinks, dated_items };
 }
 function readFeed(xml, domain) {
     const items = [];
@@ -268,8 +409,12 @@ function readFeed(xml, domain) {
         catch { /* skip */ }
         if (!url)
             continue;
-        const redacted = PERSON_ROLE.test(title) || INSTRUCTION.test(title) || EMAIL.test(title);
-        items.push({ title: redacted ? 'Item names a person, so it is not shown here; open the link to read it' : title, url, outlet: domain + ' (its own feed)', date: new Date(t).toISOString().slice(0, 10), tags: tagHeadline(title), redacted, source: 'website' });
+        if (PERSON_ROLE.test(title) || namesPerson(title) || INSTRUCTION.test(title) || EMAIL.test(title)) {
+            droppedCounter++;
+            continue;
+        }
+        const redacted = false;
+        items.push({ title, url, outlet: domain + ' (its own feed)', date: new Date(t).toISOString().slice(0, 10), tags: tagHeadline(title), redacted, source: 'website' });
         if (items.length >= 6)
             break;
     }
@@ -352,6 +497,7 @@ async function readWebsite(domain, kinds, deadline) {
     const targets = wanted.map(k => [k, found[k] || (new URL(home.finalUrl).origin + (GUESS[k]?.[0] || '/'))]);
     const feedTag = /<link[^>]+type=["']application\/(?:rss|atom)\+xml["'][^>]*>/i.exec(home.text)?.[0] || '';
     const feedHref = (/href=["']([^"']+)["']/i.exec(feedTag) || [])[1];
+    let feedDropped = 0;
     const feedP = (async () => {
         if (!feedHref)
             return [];
@@ -360,7 +506,12 @@ async function readWebsite(domain, kinds, deadline) {
             if (!sameSite(fu.host, domain) || !robotsAllows(rules, fu.pathname))
                 return [];
             const f = await getText(fu.toString(), { deadline, accept: 'application/rss+xml,application/atom+xml,text/xml', maxBytes: 800_000, ms: 4000 });
-            return f.status === 200 ? readFeed(f.text, domain) : [];
+            if (f.status !== 200)
+                return [];
+            const d0 = droppedCounter;
+            const items = readFeed(f.text, domain);
+            feedDropped = droppedCounter - d0;
+            return items;
         }
         catch {
             return [];
@@ -393,6 +544,8 @@ async function readWebsite(domain, kinds, deadline) {
             notes.push(`no ${r.kind} page found`);
     }
     const feed = await feedP;
+    if (pages[0])
+        pages[0].dropped = (pages[0].dropped || 0) + feedDropped;
     return { status: { ...base, state: 'found', detail: `read ${pages.length} page${pages.length === 1 ? '' : 's'}${feed.length ? `; ${feed.length} dated item${feed.length === 1 ? '' : 's'} from its own feed` : ''}${notes.length ? '; ' + notes.join('; ') : ''}` }, pages, news: feed };
 }
 const WD_API = 'https://www.wikidata.org/w/api.php';
@@ -426,7 +579,7 @@ async function readWikidata(name, domain, deadline) {
         if (domain)
             pick = list.find(e => site(e).some(h => h === domain || h.endsWith('.' + domain) || domain.endsWith('.' + h)));
         const orgLike = (e) => claimVals(e, 'P856').length > 0 || claimVals(e, 'P452').length > 0 || claimVals(e, 'P159').length > 0;
-        const candidates = list.filter(orgLike).slice(0, 3).map(e => `${e.labels?.en?.value || e.id} (${e.descriptions?.en?.value || 'no description'}${site(e)[0] ? ', ' + site(e)[0] : ''})`);
+        const candidates = list.filter(orgLike).slice(0, 4).map(e => `${cleanText(e.labels?.en?.value || e.id)} (Wikidata ${e.id}; ${clip(cleanText(e.descriptions?.en?.value || 'no description'), 80)}${site(e)[0] ? '; website ' + site(e)[0] : ''})`);
         if (!pick && !domain) {
             const exact = list.filter(e => orgLike(e) && normName(e.labels?.en?.value || '') === normName(name));
             if (exact.length === 1)
@@ -477,20 +630,22 @@ async function readWikidata(name, domain, deadline) {
         const subs = L('P355', 15);
         if (subs.length)
             add('Subsidiaries listed', `${subs.length}${claimVals(e, 'P355').length > 15 ? '+' : ''}: ${subs.join(', ')}`);
-        const ex = claimVals(e, 'P414').map(c => { const t = c.qualifiers?.P249?.[0]?.datavalue?.value; return `${labels[qid(c.mainsnak.datavalue?.value)] || ''}${t ? ' (' + String(t) + ')' : ''}`; }).filter(x => x.trim()).slice(0, 2);
+        const live = (c) => !c.qualifiers?.P582?.length;
+        const ex = claimVals(e, 'P414').filter(live).map(c => { const t = c.qualifiers?.P249?.[0]?.datavalue?.value; return `${labels[qid(c.mainsnak.datavalue?.value)] || ''}${t ? ' (' + String(t) + ')' : ''}`; }).filter(x => x.trim()).slice(0, 2);
         add('Stock exchange listing', ex.join(', '));
         // only a US exchange ticker is used to find SEC filings; a London or Mumbai ticker can belong to another US company
-        const ticker = claimVals(e, 'P414').filter(c => /new york stock exchange|nasdaq|nyse/i.test(labels[qid(c.mainsnak.datavalue?.value)] || '')).map(c => c.qualifiers?.P249?.[0]?.datavalue?.value).filter(Boolean).map(String)[0];
+        const ticker = claimVals(e, 'P414').filter(live).filter(c => /new york stock exchange|nasdaq|nyse/i.test(labels[qid(c.mainsnak.datavalue?.value)] || '')).map(c => c.qualifiers?.P249?.[0]?.datavalue?.value).filter(Boolean).map(String)[0];
         const pit = (c) => wdTime(c.qualifiers?.P585?.[0]?.datavalue?.value);
         const latest = (p) => claimVals(e, p).map(c => ({ c, t: pit(c) })).sort((a, b) => (b.t || '').localeCompare(a.t || ''))[0];
         const emp = latest('P1128');
-        if (emp) {
+        // a count with no point in time is not shown: an undated number reads as current when it may be years old
+        if (emp && emp.t) {
             const n = wdQty(emp.c.mainsnak.datavalue?.value);
             if (Number.isFinite(n))
-                add('Employees (reported)', `${n.toLocaleString('en-US')}${emp.t ? ' as of ' + emp.t : ' (no date given in Wikidata)'}`, emp.t || as_of);
+                add('Employees (reported)', `${n.toLocaleString('en-US')} as of ${emp.t}`, emp.t);
         }
         const rev = latest('P2139');
-        if (rev) {
+        if (rev && rev.t) {
             const v = rev.c.mainsnak.datavalue?.value;
             const n = Number(v?.amount);
             const unit = labels[/Q\d+$/.exec(String(v?.unit || ''))?.[0] || ''] || '(currency not given in the label lookup)';
@@ -501,13 +656,13 @@ async function readWikidata(name, domain, deadline) {
         add('Official website', website || '');
         const cik = claimVals(e, 'P5531').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
         const lei = claimVals(e, 'P1278').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
-        return { status: { ...base, state: 'found', detail: `matched ${e.id}${domain ? ' by official website' : ' by exact name'}; item last edited ${as_of || 'date not given'}`, url }, facts, cik, lei, country: L('P17', 1)[0], industry: L('P452', 1)[0], website, ticker, candidates: [] };
+        return { status: { ...base, state: 'found', detail: `matched ${e.id}${domain ? ' by official website' : ' by exact name'}; item last edited ${as_of || 'date not given'}`, url }, facts, cik, lei, country: L('P17', 1)[0], industry: L('P452', 1)[0], website, ticker, candidates: [], by: domain ? 'website' : 'name', city: L('P159', 1)[0], label: e.labels?.en?.value || '' };
     }
     catch (err) {
         return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [], candidates: [] };
     }
 }
-async function readGleif(name, lei, country, deadline, wdLabel = '') {
+async function readGleif(name, lei, country, deadline, wdBy = '') {
     const fetched_at = nowIso();
     const base = { id: 'gleif', name: SOURCE_NAMES.gleif, fetched_at };
     try {
@@ -519,7 +674,7 @@ async function readGleif(name, lei, country, deadline, wdLabel = '') {
         }
         if (!recs.length && name) {
             const r = await getJson(`https://api.gleif.org/api/v1/lei-records?filter[fulltext]=${encodeURIComponent(name)}&page[size]=10`, deadline);
-            recs = (r.json?.data || []).filter(x => (0, exports.normStrict)(x.attributes.entity.legalName.name) === (0, exports.normStrict)(name));
+            recs = (r.json?.data || []).filter(x => (0, exports.normStrict)(x.attributes.entity.legalName.name) === (0, exports.normStrict)(name) || (wdBy === 'website' && normName(x.attributes.entity.legalName.name) === normName(name)));
         }
         if (!recs.length)
             return { status: { ...base, state: 'not_found', detail: lei ? `LEI ${lei} not returned` : `no legal entity record whose legal name matches ${name}` }, facts: [] };
@@ -527,14 +682,11 @@ async function readGleif(name, lei, country, deadline, wdLabel = '') {
         const pool = active.length ? active : recs;
         const iso2 = country ? COUNTRY_ISO[country.toLowerCase()] : undefined;
         const inCountry = iso2 ? pool.filter(r => r.attributes.entity.headquartersAddress?.country === iso2 || r.attributes.entity.legalAddress?.country === iso2) : [];
-        // a name match is used only when something confirms it: the Wikidata LEI, one match in the Wikidata country,
-        // or one match whose name equals the Wikidata item that was matched by the company's own website
-        const wdSame = Boolean(wdLabel) && (0, exports.normStrict)(wdLabel) === (0, exports.normStrict)(name);
-        const pick = lei ? pool[0] : inCountry.length === 1 ? inCountry[0] : !iso2 && wdSame && pool.length === 1 ? pool[0] : undefined;
-        if (!pick && !iso2 && pool.length === 1) {
-            const c = pool[0].attributes;
-            return { status: { ...base, state: 'not_found', detail: `one legal entity has this name (${cleanText(c.entity.legalName.name)}, ${c.entity.legalAddress?.country || 'country not given'}, LEI ${c.lei}) but nothing confirms it is this company, so it is not used` }, facts: [] };
-        }
+        // a name match is never used on its own. It needs a tie: the LEI listed in Wikidata, or exactly one match in the
+        // country of a Wikidata item that was itself matched by the company's own website domain.
+        const pick = lei ? pool[0] : wdBy === 'website' && inCountry.length === 1 ? inCountry[0] : undefined;
+        if (!pick && wdBy !== 'website')
+            return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y has' : 'ies have'} a name like ${name}, but nothing ties ${pool.length === 1 ? 'it' : 'them'} to this company (no LEI in Wikidata, no Wikidata item matched by the website domain), so none is used` }, facts: [] };
         if (!pick)
             return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y is' : 'ies are'} named ${name}${iso2 ? ` but ${inCountry.length === 0 ? 'none' : inCountry.length} in ${iso2}` : ' and the country is not known'}; not matched, to avoid the wrong company` }, facts: [] };
         const a = pick.attributes;
@@ -549,7 +701,7 @@ async function readGleif(name, lei, country, deadline, wdLabel = '') {
         add('Registered headquarters (city, country)', [hq?.city, hq?.country].filter(Boolean).join(', '));
         add('Entity status', `${a.entity.status || 'not given'}; LEI registration ${a.registration.status || 'not given'}${a.registration.initialRegistrationDate ? ', first registered ' + (0, exports.dayOf)(a.registration.initialRegistrationDate) : ''}`);
         const others = recs.length - 1;
-        return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${lei ? ' (the LEI listed in Wikidata)' : iso2 ? ` by legal name and country ${iso2}` : ' by legal name, matching the Wikidata item for this website'}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
+        return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${lei ? ' (the LEI listed in Wikidata)' : ` by legal name and country ${iso2}, the country of the Wikidata item matched by the website`}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
     }
     catch (err) {
         return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] };
@@ -633,22 +785,33 @@ async function secTickers(deadline) {
     tickerCache = { at: Date.now(), rows: Object.values(r.json).map(x => ({ cik: String(x.cik_str), ticker: x.ticker, title: x.title })) };
     return tickerCache.rows;
 }
-async function readSec(name, cikIn, ticker, deadline, domain = '', wdLabel = '', wdCountry = '') {
+async function readSec(name, cikIn, ticker, deadline, domain = '', wdBy = '', wdCity = '') {
     const fetched_at = nowIso();
     const base = { id: 'sec', name: SOURCE_NAMES.sec, fetched_at };
     try {
         let cik = cikIn ? cikIn.replace(/^0+/, '') : '';
         let nameOnly = false;
+        let secCand = [];
+        let tie = '';
         if (!cik) {
             const rows = await secTickers(deadline);
             const byT = ticker ? rows.find(r => r.ticker.toUpperCase() === ticker.toUpperCase()) : undefined;
-            const byN = rows.filter(r => (0, exports.normStrict)(r.title) === (0, exports.normStrict)(name));
-            const hit = byT || (byN.length === 1 ? byN[0] : undefined);
+            const n = (0, exports.normStrict)(name);
+            const uniq = (xs) => [...new Map(xs.map(x => [x.cik, x])).values()];
+            const byN = uniq(rows.filter(r => (0, exports.normStrict)(r.title) === n));
+            const byP = n.length >= 3 ? uniq(rows.filter(r => (0, exports.normStrict)(r.title).startsWith(n + ' '))) : [];
+            const pool = byN.length ? byN : byP;
+            const cands = pool.slice(0, 4).map(r => `${cleanText(r.title)} (SEC CIK ${r.cik}, ticker ${r.ticker})`);
+            if (!byT && pool.length > 1)
+                return { status: { ...base, state: 'not_found', detail: `more than one SEC registrant has a name starting ${name}: ${cands.join('; ')}; none is used without the domain or ticker` }, facts: [], filings: [], candidates: cands };
+            const hit = byT || pool[0];
             if (hit && !byT)
                 nameOnly = true;
             if (!hit)
-                return { status: { ...base, state: 'not_found', detail: 'not an SEC registrant under this name (SEC filings exist only for US listed or US registered companies)' }, facts: [], filings: [] };
+                return { status: { ...base, state: 'not_found', detail: `no exact name match in the SEC EDGAR company list for ${name}${ticker ? ` or ticker ${ticker}` : ''} (EDGAR lists US listed and US registered companies; give the ticker if it is listed)` }, facts: [], filings: [] };
             cik = hit.cik;
+            if (nameOnly)
+                secCand = cands;
         }
         const c10 = cik.padStart(10, '0');
         const subUrl = `https://data.sec.gov/submissions/CIK${c10}.json`;
@@ -663,10 +826,13 @@ async function readSec(name, cikIn, ticker, deadline, domain = '', wdLabel = '',
         if (nameOnly) {
             const site = normaliseDomain(String(s.website || ''));
             const siteOk = Boolean(domain && site && (site === domain || site.endsWith('.' + domain) || domain.endsWith('.' + site)));
-            // or: the Wikidata item matched by the company's own website has the same name and is a US company
-            const wdOk = Boolean(wdLabel) && (0, exports.normStrict)(wdLabel) === (0, exports.normStrict)(s.name) && /united states/i.test(wdCountry);
-            if (!siteOk && !wdOk) {
-                return { status: { ...base, state: 'not_found', detail: `an SEC registrant named ${cleanText(s.name)} (CIK ${cik}) exists, but nothing ties it to ${domain || name} (no matching website, CIK or ticker), so it is not used` }, facts: [], filings: [] };
+            // or: its business address city equals the headquarters city of the Wikidata item matched by the company's own website
+            const city = (x) => plain(x).replace(/\bcity\b/g, '').replace(/[^a-z]/g, '');
+            const secCity = s.addresses?.business?.city || '';
+            const cityOk = wdBy === 'website' && Boolean(wdCity) && Boolean(secCity) && city(wdCity) === city(secCity);
+            tie = siteOk ? 'the website listed in EDGAR' : 'the same headquarters city as the Wikidata item matched by the website';
+            if (!siteOk && !cityOk) {
+                return { status: { ...base, state: 'not_found', detail: `an SEC registrant named ${cleanText(s.name)} (CIK ${cik}${secCity ? ', business address ' + cleanText(secCity) : ''}) has a matching name, but nothing ties it to ${domain || name} (no matching website, ticker, Wikidata CIK or headquarters city), so it is not used` }, facts: [], filings: [], candidates: secCand };
             }
         }
         const browse = `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c10}`;
@@ -706,7 +872,10 @@ async function readSec(name, cikIn, ticker, deadline, domain = '', wdLabel = '',
         const op = annual(con[3].json?.units?.USD)[0];
         if (op)
             add('Operating income or loss (filed)', `${money(op.val)} for the year ended ${op.end}, ${op.form} filed ${op.filed}`, op.filed, conceptUrl(concepts[3]));
-        return { status: { ...base, state: 'found', detail: `CIK ${cik}; ${filings.length} recent filings listed`, url: browse }, facts, filings, fye };
+        const last = rec?.filingDate?.[0];
+        if (last && Date.now() - Date.parse(last) > 540 * 86400000)
+            add('SEC filing activity', `last filing on ${last}; nothing filed since, so it may no longer be a listed or reporting company`, last);
+        return { status: { ...base, state: 'found', detail: `CIK ${cik}${nameOnly ? ' (name match tied by ' + tie + ')' : ticker ? ' (by ticker ' + ticker.toUpperCase() + ')' : ' (CIK listed in Wikidata)'}; ${filings.length} recent filings listed`, url: browse }, facts, filings, fye };
     }
     catch (err) {
         const m = err instanceof Error ? err.message : '';
@@ -728,12 +897,12 @@ async function companyLookup(req) {
         return hit.value;
     if (globalThis.HELIX_LOOKUP_OFF) {
         const at = nowIso();
-        return { query: { name, domain }, started_at: at, sources: ['website', 'wikidata', 'gleif', 'gdelt', 'sec'].map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped', detail: 'lookups are off in this offline test run', fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
+        return { query: { name, domain }, started_at: at, sources: ['website', 'wikidata', 'gleif', 'sec'].map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped', detail: 'lookups are off in this offline test run', fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
     }
     if (!domain && (!name || GENERIC_NAME.test(name))) {
         const at = nowIso();
         const detail = name ? 'the name given describes a company but does not name one; give the company name or its website domain' : 'no company name or domain given';
-        return { query: { name, domain }, started_at: at, sources: ['website', 'wikidata', 'gleif', 'gdelt', 'sec'].map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped', detail, fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
+        return { query: { name, domain }, started_at: at, sources: ['website', 'wikidata', 'gleif', 'sec'].map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped', detail, fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
     }
     droppedCounter = 0;
     const deadline = new Deadline(TOTAL_MS);
@@ -741,7 +910,6 @@ async function companyLookup(req) {
     // Every source starts at once so the total time is the slowest source, not the sum. Wikidata can add the domain,
     // the SEC CIK and the LEI; those are used when they arrive in time.
     const wdP = readWikidata(name, domain, deadline);
-    const gdeltP = req.news === false ? null : readGdelt(name || domain.split('.')[0], deadline);
     let siteP = domain ? readWebsite(domain, pages, deadline) : null;
     if (req.sec !== false)
         secTickers(deadline).catch(() => null);
@@ -752,23 +920,25 @@ async function companyLookup(req) {
             siteP = readWebsite(domain, pages, deadline);
     }
     const label = name || (wd.facts[0]?.value || '').split(':')[0];
-    const wdLabel = wd.status.state === 'found' ? (wd.facts[0]?.value || '').split(':')[0] : '';
-    const gleifP = label || wd.lei ? readGleif(label, wd.lei, wd.country, deadline, wdLabel) : null;
-    const secP = req.sec !== false && (label || wd.cik) ? readSec(label, wd.cik, req.ticker || wd.ticker, deadline, domain, wdLabel, wd.country || '') : null;
-    const [site, gleif, sec, gdelt] = await Promise.all([
-        siteP ?? Promise.resolve({ status: { id: 'website', name: SOURCE_NAMES.website, state: 'skipped', detail: 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] }),
+    const wdBy = wd.status.state === 'found' ? wd.by || '' : '';
+    const gleifP = label || wd.lei ? readGleif(label, wd.lei, wd.country, deadline, wdBy) : null;
+    const secP = req.sec !== false && (label || wd.cik) ? readSec(label, wd.cik, req.ticker || wd.ticker, deadline, domain, wdBy, wd.city || '') : null;
+    const [site, gleif, sec] = await Promise.all([
+        siteP ?? Promise.resolve({ status: { id: 'website', name: SOURCE_NAMES.website, state: 'skipped', detail: req.domain ? 'the domain given is not a public website name (IP addresses, local and internal names are never fetched)' : 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] }),
         gleifP ?? Promise.resolve({ status: { id: 'gleif', name: SOURCE_NAMES.gleif, state: 'skipped', detail: 'no company name to search', fetched_at: nowIso() }, facts: [] }),
         secP ?? Promise.resolve(null),
-        gdeltP ?? Promise.resolve(null),
     ]);
     const sources = [site.status, wd.status, gleif.status];
-    if (gdelt)
-        sources.push(gdelt.status);
     if (sec)
         sources.push(sec.status);
-    const news = [...(gdelt?.news || []), ...(site.news || [])].sort((a, b) => b.date.localeCompare(a.date));
+    const news = [...(site.news || [])].sort((a, b) => b.date.localeCompare(a.date));
     const facts = [...wd.facts, ...gleif.facts, ...(sec?.facts || [])];
-    const result = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: wd.candidates, dropped_blocks: droppedCounter };
+    const result = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: [...wd.candidates, ...(sec?.candidates || [])], dropped_blocks: site.pages.reduce((n, p) => n + (p.dropped || 0), 0) };
+    // a bare name with no domain that matches nothing for sure but has candidates: the tool asks which one is meant
+    const secCands = sec?.candidates || [];
+    result.ambiguous = !req.domain && sec?.status.state !== 'found' && (secCands.length > 0 || (wd.status.state !== 'found' && result.candidates.length > 0));
+    if (result.ambiguous && wd.status.state === 'found')
+        result.candidates.unshift(`${cleanText(wd.label || label)} (Wikidata ${(wd.status.url || '').split('/').pop()}${wd.website ? '; website ' + normaliseDomain(wd.website) : ''})`);
     cache.set(key, { at: Date.now(), value: result });
     if (cache.size > 200) {
         const first = cache.keys().next().value;

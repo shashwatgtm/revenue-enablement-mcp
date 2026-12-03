@@ -10,6 +10,15 @@ import { readPriceComparison } from './price-comparison.ts';
 import { billingLine } from './verticals.ts';
 import { softwareAdvice, SOFTWARE_REFERRAL } from './software-policy.ts';
 import { LOOKUP_TOOLS, LOOKUP_DESCRIPTIONS, DROPPED_TOOLS, SERVER_INSTRUCTIONS, lookupFor, leadSections } from './tool-evidence.ts';
+import { factAnswer, askForCompany, askWhichOne } from './fact-body.ts';
+// 4 Dec 2026 round 2: every text input is capped, so a pasted document cannot flood the answer.
+const MAX_INPUT_CHARS = 1500;
+function capDeep(v: unknown, hit: { n: number }): unknown {
+  if (typeof v === 'string') { if (v.length > MAX_INPUT_CHARS) { hit.n++; return v.slice(0, MAX_INPUT_CHARS); } return v; }
+  if (Array.isArray(v)) return v.slice(0, 50).map(x => capDeep(x, hit));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).slice(0, 60).map(([k, x]) => [k, capDeep(x, hit)]));
+  return v;
+}
 import { BUILD_PROFILE } from './build-profile.ts';
 import {reserveTools,isReserveTool,callReserveTool} from './reserve-tools.ts';
 import { attachWidgets } from './widget-layer.ts';
@@ -3600,7 +3609,7 @@ function executeDemoScriptBuilder(args: Record<string, unknown>): string {
 // =============================================================================
 
 export const SERVER_NAME = 'revenue-enablement-mcp';
-export const SERVER_VERSION = '1.3.0';
+export const SERVER_VERSION = '1.4.0';
 
 const ISO_NAMES: Record<string, string> = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
 function isoCountry(code: string | undefined): string | undefined { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
@@ -3747,7 +3756,9 @@ for (const [toolName, spec] of Object.entries(LOOKUP_TOOLS)) {
   if (spec.tickerKey) props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
   const schema = tool.inputSchema as { required?: string[] };
   schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
-  tool.description = LOOKUP_DESCRIPTIONS[toolName] + 'How it works with your inputs: ' + tool.description;
+  // the description is replaced, not prefixed: the old text described an inputs only tool
+  tool.description = LOOKUP_DESCRIPTIONS[toolName].trim();
+  if (toolName === 'email_sequence_generator') props.num_emails = { type: 'number', minimum: 1, maximum: 7, description: 'How many emails to write, 1 to 7 (default 3). Each email opens on a different looked up fact; if fewer facts are found, fewer emails are written and the answer says why. Format is a JSON number. For example, 3.' };
 }
 
 export function createServer(): Server {
@@ -3767,7 +3778,9 @@ export function createServer(): Server {
     if (BUILD_PROFILE.profile === "wave" && isWaveTool(request.params.name)) return callWaveTool(request.params.name, request.params.arguments);
     // Run 20 round 1d (D086), the one choke point: every tools/call (stdio, hosted /mcp and /api/tools all come through here)
     // reaches a tool here. Run 40S (D6, safe by design): the input checks read the text as typed (hidden characters removed); then every text is escaped once, so nothing the caller typed can form markup in any answer. The words stay (src/escape-inputs.ts).
-    let typed = joinAbbreviations(cleanDeep(request.params.arguments)) as Record<string, unknown> | undefined;
+    const capHit = { n: 0 };
+    let typed = joinAbbreviations(cleanDeep(capDeep(request.params.arguments, capHit))) as Record<string, unknown> | undefined;
+    const capNote = capHit.n ? `${capHit.n} input${capHit.n === 1 ? ' was' : 's were'} longer than ${MAX_INPUT_CHARS.toLocaleString('en-US')} characters and ${capHit.n === 1 ? 'was' : 'were'} cut to that length.\n\n` : '';
     const inputEvidence = guardInputs(typed, tools[request.params.name as keyof typeof tools]?.inputSchema);
     typed = inputEvidence.args as typeof typed;
     const problem = checkRequiredInputs(request.params.name, typed);
@@ -3784,6 +3797,23 @@ export function createServer(): Server {
 
     // 4 Dec 2026 uniqueness rebuild: the company lookup runs before the tool, on every call of a kept tool.
     const looked = await lookupFor(name, (typed ?? {}) as Record<string, unknown>);
+    // Round 2: with lookups on, the answer is built from the facts themselves (src/fact-body.ts), not a template.
+    if (looked && !(globalThis as { HELIX_LOOKUP_OFF?: boolean }).HELIX_LOOKUP_OFF) {
+      const spec = LOOKUP_TOOLS[name];
+      const t = (typed ?? {}) as Record<string, unknown>;
+      const named = looked.r.sources.some((x) => x.state !== 'skipped');
+      const competitorFound = Boolean(looked.r2 && looked.r2.sources.some((x) => x.state === 'found'));
+      try {
+        const ans = !named && !(name === 'deal_strategy_coach' && competitorFound)
+          ? askForCompany(name, spec.nameKey, spec.domainKey, String(t[spec.nameKey] ?? ''), looked.r)
+          : named && looked.r.ambiguous
+            ? askWhichOne(looked.label, spec.domainKey, looked.r)
+            : factAnswer(name, t, looked.r, looked.label, looked.r2, looked.label2);
+        return { content: [{ type: 'text', text: capNote + (inputEvidence.notice ? inputEvidence.notice + '\n\n' : '') + ans.text }], _meta: ans.meta };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `Error building the answer for ${escapeText(String(name))}: ${error instanceof Error ? escapeText(error.message) : 'unknown error'}` }], isError: true };
+      }
+    }
     let regionText = regionNotes(regionalInputs(typed, 'buyer'));
     let regionCountry: string | null = /\n### /.test(regionText) ? 'the country in your inputs' : null;
     if (looked && !regionCountry) {

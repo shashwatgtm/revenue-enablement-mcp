@@ -18,6 +18,7 @@ export interface Fact {
     as_of?: string;
 }
 export interface PageRead {
+    dropped?: number;
     url: string;
     kind: string;
     title: string;
@@ -62,9 +63,12 @@ export interface LookupResult {
     industry?: string;
     candidates: string[];
     dropped_blocks: number;
+    ambiguous?: boolean;
 }
 export declare const dayOf: (iso: string) => string;
+export declare function privateIp(ip: string): boolean;
 export declare function cleanText(s: string): string;
+export declare function namesPerson(s: string): boolean;
 export declare function normaliseDomain(input: string): string;
 export declare const normStrict: (s: string) => string;
 export declare function tagHeadline(t: string): string[];

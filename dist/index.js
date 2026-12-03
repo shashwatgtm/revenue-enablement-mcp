@@ -14,6 +14,23 @@ const price_comparison_ts_1 = require("./price-comparison.js");
 const verticals_ts_1 = require("./verticals.js");
 const software_policy_ts_1 = require("./software-policy.js");
 const tool_evidence_ts_1 = require("./tool-evidence.js");
+const fact_body_ts_1 = require("./fact-body.js");
+// 4 Dec 2026 round 2: every text input is capped, so a pasted document cannot flood the answer.
+const MAX_INPUT_CHARS = 1500;
+function capDeep(v, hit) {
+    if (typeof v === 'string') {
+        if (v.length > MAX_INPUT_CHARS) {
+            hit.n++;
+            return v.slice(0, MAX_INPUT_CHARS);
+        }
+        return v;
+    }
+    if (Array.isArray(v))
+        return v.slice(0, 50).map(x => capDeep(x, hit));
+    if (v && typeof v === 'object')
+        return Object.fromEntries(Object.entries(v).slice(0, 60).map(([k, x]) => [k, capDeep(x, hit)]));
+    return v;
+}
 const build_profile_ts_1 = require("./build-profile.js");
 const reserve_tools_ts_1 = require("./reserve-tools.js");
 const widget_layer_ts_1 = require("./widget-layer.js");
@@ -3537,7 +3554,7 @@ function executeDemoScriptBuilder(args) {
 // message when a required input is missing. Tool code above is unchanged.
 // =============================================================================
 exports.SERVER_NAME = 'revenue-enablement-mcp';
-exports.SERVER_VERSION = '1.3.0';
+exports.SERVER_VERSION = '1.4.0';
 const ISO_NAMES = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
 function isoCountry(code) { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
 // Every kept tool looks up one company at call time from free public sources (src/lookup.ts). No storage of inputs, no side effects.
@@ -3695,7 +3712,10 @@ for (const [toolName, spec] of Object.entries(tool_evidence_ts_1.LOOKUP_TOOLS)) 
         props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
     const schema = tool.inputSchema;
     schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
-    tool.description = tool_evidence_ts_1.LOOKUP_DESCRIPTIONS[toolName] + 'How it works with your inputs: ' + tool.description;
+    // the description is replaced, not prefixed: the old text described an inputs only tool
+    tool.description = tool_evidence_ts_1.LOOKUP_DESCRIPTIONS[toolName].trim();
+    if (toolName === 'email_sequence_generator')
+        props.num_emails = { type: 'number', minimum: 1, maximum: 7, description: 'How many emails to write, 1 to 7 (default 3). Each email opens on a different looked up fact; if fewer facts are found, fewer emails are written and the answer says why. Format is a JSON number. For example, 3.' };
 }
 function createServer() {
     const server = new index_js_1.Server({ name: exports.SERVER_NAME, version: exports.SERVER_VERSION }, { capabilities: { tools: {} }, instructions: tool_evidence_ts_1.SERVER_INSTRUCTIONS });
@@ -3711,7 +3731,9 @@ function createServer() {
             return (0, wave2_checkers_ts_1.callWaveTool)(request.params.name, request.params.arguments);
         // Run 20 round 1d (D086), the one choke point: every tools/call (stdio, hosted /mcp and /api/tools all come through here)
         // reaches a tool here. Run 40S (D6, safe by design): the input checks read the text as typed (hidden characters removed); then every text is escaped once, so nothing the caller typed can form markup in any answer. The words stay (src/escape-inputs.ts).
-        let typed = joinAbbreviations((0, escape_inputs_ts_1.cleanDeep)(request.params.arguments));
+        const capHit = { n: 0 };
+        let typed = joinAbbreviations((0, escape_inputs_ts_1.cleanDeep)(capDeep(request.params.arguments, capHit)));
+        const capNote = capHit.n ? `${capHit.n} input${capHit.n === 1 ? ' was' : 's were'} longer than ${MAX_INPUT_CHARS.toLocaleString('en-US')} characters and ${capHit.n === 1 ? 'was' : 'were'} cut to that length.\n\n` : '';
         const inputEvidence = (0, input_evidence_ts_1.guardInputs)(typed, tools[request.params.name]?.inputSchema);
         typed = inputEvidence.args;
         const problem = checkRequiredInputs(request.params.name, typed);
@@ -3727,6 +3749,24 @@ function createServer() {
         // 4 Dec 2026: the GTM only scope refusal for ROI cases is removed (blind test R2): any B2B seller's case is in scope.
         // 4 Dec 2026 uniqueness rebuild: the company lookup runs before the tool, on every call of a kept tool.
         const looked = await (0, tool_evidence_ts_1.lookupFor)(name, (typed ?? {}));
+        // Round 2: with lookups on, the answer is built from the facts themselves (src/fact-body.ts), not a template.
+        if (looked && !globalThis.HELIX_LOOKUP_OFF) {
+            const spec = tool_evidence_ts_1.LOOKUP_TOOLS[name];
+            const t = (typed ?? {});
+            const named = looked.r.sources.some((x) => x.state !== 'skipped');
+            const competitorFound = Boolean(looked.r2 && looked.r2.sources.some((x) => x.state === 'found'));
+            try {
+                const ans = !named && !(name === 'deal_strategy_coach' && competitorFound)
+                    ? (0, fact_body_ts_1.askForCompany)(name, spec.nameKey, spec.domainKey, String(t[spec.nameKey] ?? ''), looked.r)
+                    : named && looked.r.ambiguous
+                        ? (0, fact_body_ts_1.askWhichOne)(looked.label, spec.domainKey, looked.r)
+                        : (0, fact_body_ts_1.factAnswer)(name, t, looked.r, looked.label, looked.r2, looked.label2);
+                return { content: [{ type: 'text', text: capNote + (inputEvidence.notice ? inputEvidence.notice + '\n\n' : '') + ans.text }], _meta: ans.meta };
+            }
+            catch (error) {
+                return { content: [{ type: 'text', text: `Error building the answer for ${(0, escape_inputs_ts_1.escapeText)(String(name))}: ${error instanceof Error ? (0, escape_inputs_ts_1.escapeText)(error.message) : 'unknown error'}` }], isError: true };
+            }
+        }
         let regionText = (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)(typed, 'buyer'));
         let regionCountry = /\n### /.test(regionText) ? 'the country in your inputs' : null;
         if (looked && !regionCountry) {

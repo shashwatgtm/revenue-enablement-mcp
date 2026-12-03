@@ -43,6 +43,37 @@ function clauses(text, split) {
     const spread = out.flatMap((c) => { const m = c.match(/^(.+? for [^,]+?) and ([a-z][^,]*? for .+)$/i); return m ? [m[1], m[2]] : [c]; });
     return lead && spread.length ? [lead, ...spread] : spread.length ? spread : [text];
 }
+// A day count must describe how long this step takes, such as a review duration.
+// Evidence windows and retention rules can mention days without setting that duration.
+const STEP_DURATION = /^(?:(.*?)\s+)?(?:takes?|lasts?|requires?|needs?|duration(?:\s+is|\s*[:=]))\s*(?:at least\s+)?(\d+)\s+(?:(business|working|calendar)\s+)?days?(?:\s+to\s+(?:complete|finish)(?:\s+the review)?)?\s*[.!?]?$/i;
+const stepKey = (step) => step.trim().toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/^the /, '')
+    .replace(/^(security|legal|procurement) review$/, '$1');
+function stepDuration(clauses, step, startClause, startLength) {
+    const key = stepKey(step);
+    let duration;
+    for (const clause of clauses) {
+        const followsStart = clause === startClause;
+        const statement = followsStart ? clause.slice(startLength).replace(/^\s*,?\s*(?:and\s+)?/i, '') : clause;
+        const match = statement.match(STEP_DURATION);
+        if (!match || (match[1] ? stepKey(match[1]) !== key : !followsStart))
+            continue;
+        const days = Number(match[2]);
+        const business = /business|working/i.test(match[3] ?? '');
+        if (!Number.isSafeInteger(days) || (duration && (duration.days !== days || duration.business !== business)))
+            return undefined;
+        duration = { days, business };
+    }
+    return duration;
+}
+function earliestCompletion(start, days, business) {
+    const firstDay = business ? (0, dealtext_ts_1.onOrAfterWorkday)(start) : start;
+    const calendarDays = business ? Math.floor(days / 5) * 7 : days;
+    const date = new Date(firstDay.getTime() + calendarDays * 86400000);
+    const end = business ? (0, dealtext_ts_1.addWorkdays)(date, days % 5) : date;
+    return Number.isFinite(end.getTime()) && end.getUTCFullYear() <= 9999 ? (0, dealtext_ts_1.isoDate)(end) : null;
+}
 // Explicit availability and review durations outrank illustrative phase spacing.
 function constrainedPlan(deal, requestedClose, workingClose, notes, requirement, blockers) {
     const clauses = `${notes}; ${requirement}; ${blockers}`.replace(/\\([.!?])/g, '$1').split(/[;\n]|(?<=[.!?])\s+/).map(x => x.trim()).filter(Boolean);
@@ -55,11 +86,10 @@ function constrainedPlan(deal, requestedClose, workingClose, notes, requirement,
         if (!Number.isFinite(start.getTime()) || (0, dealtext_ts_1.isoDate)(start) !== match[2])
             continue;
         const step = match[1].trim().replace(/[:,]$/, '') || 'Buyer step';
-        const key = step.toLowerCase().split(/\s+/).filter(w => w.length > 3 && !['review', 'process', 'step', 'buyer'].includes(w))[0];
-        const duration = clauses.find(c => (!key || c.toLowerCase().includes(key)) && /\b\d+\s+(?:(?:business|working|calendar)\s+)?days?\b/i.test(c));
-        const dm = duration?.match(/\b(\d+)\s+(?:(business|working|calendar)\s+)?days?\b/i);
-        const days = dm ? Number(dm[1]) : null, business = !!dm && /business|working/i.test(dm[2] || '');
-        const end = days === null ? null : business ? (0, dealtext_ts_1.isoDate)((0, dealtext_ts_1.addWorkdays)((0, dealtext_ts_1.onOrAfterWorkday)(start), days)) : (0, dealtext_ts_1.isoDate)(new Date(start.getTime() + days * 86400000));
+        const duration = stepDuration(clauses, step, clause, match[0].length);
+        const days = duration?.days ?? null;
+        const business = duration?.business ?? false;
+        const end = days === null ? null : earliestCompletion(start, days, business);
         constraints.push({ step, date: match[2], days, business, end, note: clause });
     }
     const unresolvedTiming = clauses.filter(clause => /\b(?:starts?|begins?|available|availability|cannot start|can't start|can not start)\b.{0,35}\b(?:after|before|from|on|until)\s+(?:(?:\d{1,4}[-/ ]|(?:next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month|january|february|march|april|may|june|july|august|september|october|november|december)))/i.test(clause)
@@ -67,11 +97,22 @@ function constrainedPlan(deal, requestedClose, workingClose, notes, requirement,
     const closeDates = requestedClose === workingClose
         ? `Requested close: ${requestedClose}.`
         : `Requested close: ${requestedClose}.\n\nProposed working close: ${workingClose}. The requested close falls on a weekend.`;
+    const lateStep = constraints.find(c => (c.end || c.date) > workingClose);
+    let lateReason = '';
+    if (lateStep) {
+        const timing = lateStep.date > workingClose
+            ? `${lateStep.step} cannot start before ${lateStep.date}`
+            : `${lateStep.step} cannot finish before ${lateStep.end}`;
+        lateReason = `${timing}, after the working close on ${workingClose}. That close is not feasible. Agree a later working close or confirm a change with the review owner.`;
+    }
+    const unresolvedReason = lateReason || (constraints.some(c => c.end)
+        ? 'The remaining timing leaves close feasibility unconfirmed.'
+        : 'No close feasibility or review completion date is established.');
     if (unresolvedTiming.length)
         return `# Mutual Action Plan: ${deal}
 
 ## Schedule held for the buyer's constraints
-${closeDates} The buyer supplied timing that this tool cannot safely turn into a complete date. Confirm the year, earliest start and duration with the review owner before assigning milestones. No close feasibility or review completion date is established.
+${closeDates} The buyer supplied timing that this tool cannot safely turn into a complete date. Confirm the year, earliest start and duration with the review owner before assigning milestones. ${unresolvedReason}
 
 Timing supplied, preserved in your words:
 ${unresolvedTiming.map(c => `- ${(0, rw1_common_ts_1.quoted)(c)}.`).join('\n')}
@@ -89,21 +130,10 @@ ${blockers ? `Blockers supplied: ${(0, rw1_common_ts_1.quoted)(blockers)}.` : 'N
 No step is instructed to start now when the buyer has supplied a later or unresolved availability date. This is a constraint review, not an approved schedule.`;
     if (!constraints.length)
         return null;
-    const lateStep = constraints.find(c => (c.end || c.date) > workingClose);
     const missingDuration = constraints.find(c => c.days === null);
-    let reason;
-    if (lateStep) {
-        const timing = lateStep.date > workingClose
-            ? `${lateStep.step} cannot start before ${lateStep.date}`
-            : `${lateStep.step} cannot finish before ${lateStep.end}`;
-        reason = `${timing}, after the working close on ${workingClose}. That close is not feasible. Agree a later working close or confirm a change with the review owner.`;
-    }
-    else if (missingDuration) {
-        reason = `The close remains unconfirmed because the duration for ${missingDuration.step} is MISSING. Confirm it with the review owner.`;
-    }
-    else {
-        reason = 'The close remains unconfirmed until the buyer agrees the dependencies and verifies the dates with the review owners.';
-    }
+    const reason = lateReason || (missingDuration
+        ? `The close remains unconfirmed because the duration for ${missingDuration.step} is MISSING. Confirm it with the review owner.`
+        : 'The close remains unconfirmed until the buyer agrees the dependencies and verifies the dates with the review owners.');
     return `# Mutual Action Plan: ${deal}
 
 ## Schedule held for the buyer's constraints

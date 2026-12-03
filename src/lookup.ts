@@ -707,7 +707,8 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const secCands = sec?.candidates || [];
   result.ambiguous = !req.domain && sec?.status.state !== 'found' && (secCands.length > 0 || (wd.status.state !== 'found' && result.candidates.length > 0));
   if (result.ambiguous && wd.status.state === 'found') result.candidates.unshift(`${cleanText(wd.label || label)} (Wikidata ${(wd.status.url || '').split('/').pop()}${wd.website ? '; website ' + normaliseDomain(wd.website) : ''})`);
-  cache.set(key, { at: Date.now(), value: result });
+  // a lookup that hit a timeout is not cached, so the next call tries again
+  if (!sources.some(s => s.state === 'unavailable' && /timed out|budget/.test(s.detail))) cache.set(key, { at: Date.now(), value: result });
   if (cache.size > 200) { const first = cache.keys().next().value; if (first !== undefined) cache.delete(first); }
   return result;
 }

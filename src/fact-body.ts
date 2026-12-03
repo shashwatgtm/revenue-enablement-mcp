@@ -416,7 +416,8 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
     }
     case 'deal_strategy_coach': {
       const buyerNamed = r.sources.some(s => s.state !== 'skipped');
-      out.push(...head(`Deal review: ${u(args.deal_name, 80) || 'your deal'}`, r, buyerNamed ? label : label2 || label, buyerNamed ? fs : f2 || []));
+      const hd = head(`Deal review: ${u(args.deal_name, 80) || 'your deal'}`, r2 && !buyerNamed ? r2 : r, buyerNamed ? label : label2 || label, buyerNamed ? fs : f2 || []);
+      out.push(...(buyerNamed ? hd : hd.map(x => x.replace('for example [F1]', 'for example [C1]'))));
       if (buyerNamed) {
         const acts = ordered.map(f => ({ f, a: dealAction(f, c, args) })).filter(x => x.a).slice(0, 7);
         out.push(`## What the public record changes about ${c.L}`, '');

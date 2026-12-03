@@ -47,10 +47,11 @@ const STAGE_PATTERNS: Record<Stage, string> = {
 };
 const NEGATED = /\b(?:not|never|excluding|instead of|rather than)\s*(?:about\s*)?(?:\w+\s+){0,2}$/i;
 const REVENUE_BASIS = ['annual', 'first 12 months', 'monthly'] as const;
-const REVENUE_PERIOD = String.raw`(?:a year|per year|yearly|annually|a month|per month|monthly|in (?:its|their|the) first (?:year|12 months))\b`;
-const PERIOD_NAME = String.raw`(?:first (?:year|12 months)|annual(?:ly)?|yearly|(?:per|a) year|monthly|(?:per|a) month)\b`;
-const PERIOD_LABEL = new RegExp(String.raw`\brevenue (?:period|basis)\s*[:=]\s*(${PERIOD_NAME}(?:\s*(?:/|\bor\b|\band\b)\s*${PERIOD_NAME})*)`, 'i');
-const PERIOD_WORDS = new RegExp(String.raw`\b(${PERIOD_NAME}|ACV\b|ARR per (?:new )?customer\b)`, 'i');
+const PERIOD_NAME = String.raw`(?:first (?:year|12 months)|annual(?:ly)?|yearly|(?:per|a) year|monthly|(?:per|a) month|ACV|ARR per (?:new )?customer)\b`;
+const REVENUE_PERIOD = String.raw`(?:(?:in (?:its|their|the) )?${PERIOD_NAME}|\s*/\s*(?:year|yr|month|mo)\b)`;
+const PERIOD_WORDS = new RegExp(String.raw`\b(${PERIOD_NAME})|/\s*(year|yr|month|mo)\b`, 'gi');
+const PERIOD_LABEL = /\brevenue (?:period|basis)\s*[:=]\s*([^;.!?\n]*)/gi;
+const PERIOD_DECLARATION = new RegExp(String.raw`^\s*${PERIOD_NAME}(?:\s*(?:,|/|\bor\b|\band\b)\s*${PERIOD_NAME})*\s*$`, 'i');
 const CONSUMER_AUDIENCE = String.raw`(?:(?:(?:end|individual) )?consumers?|(?:private )?(?:individuals?|households?)|families|B2C|D2C)`;
 const BUSINESS_AUDIENCE = String.raw`(?:(?:B2B|business|commercial|corporate|enterprise) (?:customers?|clients?|buyers?|accounts?)|B2B|businesses|companies|organi[sz]ations|enterprises)`;
 const SELLER_SUBJECT = String.raw`(?:we|i|(?:our|my) (?:business|company|firm|service|team))`;
@@ -137,12 +138,33 @@ function revenueAmount(text: string, fee?: Evidence): RevenueEvidence | undefine
   const unlabelled = found ? undefined : evidence(text,unlabelledPatterns,moneyToken);
   const amount = found ?? unlabelled;
   if (!amount || !found && amount.value === fee?.value) return undefined;
-  const amountStatements = (found ? labelledPatterns : unlabelledPatterns).flatMap(candidate =>
-    positiveMatches(text,candidate).filter(match => moneyToken(match[1]) === amount.value).map(match => match[0]));
-  const declarations = positiveMatches(text,PERIOD_LABEL).map(match => match[1]);
+  const statements = text.split(/[;!\n]|(?<!\d)\.|\.(?!\d)|\?/);
+  const amountStatements = statements.flatMap(statement => {
+    const amounts = [...statement.matchAll(new RegExp(MONEY, 'gi'))];
+    return amounts.flatMap((entry, index) => {
+      if (moneyToken(entry[0]) !== amount.value) return [];
+      const previous = amounts[index - 1];
+      const next = amounts[index + 1];
+      const start = previous ? statement.lastIndexOf(',', entry.index) + 1 : 0;
+      const separator = next ? statement.lastIndexOf(',', next.index) : -1;
+      const end = separator > entry.index! ? separator : next?.index;
+      return [statement.slice(start, end)];
+    });
+  });
+  const declarations = [...text.matchAll(PERIOD_LABEL)].map(match => match[1]);
+  const uncertainPeriod = amountStatements.some(statement => [...statement.matchAll(PERIOD_WORDS)].some(match => {
+    const before = statement.slice(Math.max(0, match.index! - 45), match.index);
+    const after = statement.slice(match.index! + match[0].length);
+    return NEGATED.test(before) || /\b(?:maybe|possibly|perhaps|whether|unclear|unsure|might|could|if)\b/i.test(before)
+      || /^\s*(?:only if|if|depending on|subject to|\?)/i.test(after);
+  }));
+  if (uncertainPeriod || declarations.some(declaration => !PERIOD_DECLARATION.test(declaration))) {
+    return {amount,basis:{conflict:true}};
+  }
   const possible = new Map([...amountStatements,...declarations].flatMap(statement =>
-    positiveMatches(statement,PERIOD_WORDS).map(([,quote]) => {
-      const value = /first/i.test(quote) ? 'first 12 months' : /month/i.test(quote) ? 'monthly' : 'annual';
+    [...statement.matchAll(PERIOD_WORDS)].map(match => {
+      const quote = match[0];
+      const value = /first/i.test(quote) ? 'first 12 months' : /month|^\/\s*mo$/i.test(quote) ? 'monthly' : 'annual';
       return [value,quote] as const;
     }),
   ));
@@ -369,6 +391,10 @@ export function resolveChips(programme: ProgrammeIntake, confirmations?: unknown
     else valid = Number.isInteger(number) && number >= 0 && number <= 1e9;
     if (valid) values[field.key] = input;
     else issues.push(field.label + (AMOUNTS.has(field.key) ? ' needs a positive amount and its currency.' : ' needs a value in the units shown.'));
+  }
+  if (!values.perCustomer) delete values.revenueBasis;
+  if (programme.fields.some(field => field.key === 'proposalRevenue') && !values.proposalRevenue) {
+    delete values.proposalRevenueBasis;
   }
   return {values, issues};
 }

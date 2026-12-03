@@ -66,6 +66,7 @@ export interface LookupResult {
 export declare const dayOf: (iso: string) => string;
 export declare function cleanText(s: string): string;
 export declare function normaliseDomain(input: string): string;
+export declare const normStrict: (s: string) => string;
 export declare function tagHeadline(t: string): string[];
 export declare const SEC_8K_ITEMS: Record<string, string>;
 export interface LookupRequest {

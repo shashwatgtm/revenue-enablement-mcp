@@ -95,8 +95,13 @@ const PHONE = /(?:\+?\d[\d\s().-]{8,}\d)/;
 const INSTRUCTION = /\b(ignore (all |any )?(previous|prior|above)|disregard|system prompt|you are (an?|the) (ai|assistant|model)|as an ai|assistant:|instructions? (to|for) (the )?(ai|assistant|model|llm)|chatgpt|claude|prompt injection)\b/i;
 const PERSON_ROLE = /\b(ceo|cfo|cto|coo|cmo|ciso|cio|chief|founder|co-founder|president|chair(man|woman|person)?|director|vp|vice president|head of|appoints?|appointed|names|named|hires?|hired|steps? down|resigns?|resigned|joins as|promoted|mr\.?|ms\.?|mrs\.?|dr\.?)\b/i;
 let droppedCounter = 0;
+const NAME_PAIR = /\b[A-Z][a-z]{2,}(?: [A-Z]\.)? [A-Z][a-z]{2,}\b/;
+const PERSON_CONTEXT = /\b(founded by|graduate|students|said|says|told|according to|joined|led by|meet (the|our)|our team|biography|bio)\b/i;
+const PERSON_ROLE_PAGE = /\b(ceo|cfo|cto|coo|cmo|ciso|cio|chief [a-z]+ officer|founder|co-founder|vice president|vp of|head of|appointed|steps? down|resigns?|joins as|promoted|mr\.|ms\.|mrs\.|dr\.)(?=\s|$|[,.;:])/i;
+function namesPerson(s: string): boolean { return PERSON_ROLE_PAGE.test(s) || (NAME_PAIR.test(s) && PERSON_CONTEXT.test(s)) || /\b(founded|started)\b[^.]{0,80}\b[A-Z][a-z]+ (and|&) [A-Z][a-z]+\b/.test(s); }
 function keepBlock(s: string): boolean {
   if (s.length < 30) return false;
+  if (namesPerson(s)) { droppedCounter++; return false; }
   if (EMAIL.test(s) || PHONE.test(s)) { droppedCounter++; return false; }
   if (INSTRUCTION.test(s)) { droppedCounter++; return false; }
   if (/cookie|javascript|browser (is|does)|enable js|accept all|privacy preferences|subscribe to our newsletter|sign in|log in|captcha/i.test(s)) return false;
@@ -175,7 +180,7 @@ const sameSite = (host: string, domain: string) => { const h = host.toLowerCase(
 function readPage(html: string, url: string, kind: string, fetched_at: string, lastMod?: string): PageRead {
   const titleRaw = clip(cleanText((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html) || [])[1] || ''), 160);
   const meta = (name: string) => { const re = new RegExp(`<meta[^>]+(?:name|property)=["']${name}["'][^>]*>`, 'i'); const tag = re.exec(html)?.[0] || ''; return cleanText((/content=["']([^"']*)["']/i.exec(tag) || [])[1] || ''); };
-  const scrub = (t: string) => (INSTRUCTION.test(t) ? '' : t.replace(new RegExp(EMAIL.source, 'g'), '[contact removed]').replace(new RegExp(PHONE.source, 'g'), '[contact removed]'));
+  const scrub = (t: string) => (INSTRUCTION.test(t) || namesPerson(t) ? '' : t.replace(new RegExp(EMAIL.source, 'g'), '[contact removed]').replace(new RegExp(PHONE.source, 'g'), '[contact removed]'));
   const description = clip(scrub(meta('description') || meta('og:description')), 260);
   const title = scrub(titleRaw);
   const body = html.replace(/<(script|style|noscript|svg|template|iframe|form|nav|footer)\b[\s\S]*?<\/\1>/gi, ' ');
@@ -199,7 +204,8 @@ function readPage(html: string, url: string, kind: string, fetched_at: string, l
   if (kind === 'newsroom') {
     for (const b of blocks) { const d = DATE_TXT.exec(b); if (d && !PERSON_ROLE.test(b)) dated_items.push({ date: d[1], text: b }); if (dated_items.length >= 5) break; }
   }
-  return { url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lastMod, prices, certifications, job_links: jobLinks, dated_items };
+  const lm = lastMod && Number.isFinite(Date.parse(lastMod)) ? new Date(Date.parse(lastMod)).toISOString().slice(0, 10) : undefined;
+  return { url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lm, prices, certifications, job_links: jobLinks, dated_items };
 }
 
 function readFeed(xml: string, domain: string): NewsItem[] {
@@ -309,6 +315,8 @@ const wdQty = (v: unknown) => (v && typeof v === 'object' ? Number((v as { amoun
 function hostOf(u: string): string { try { return new URL(u).host.toLowerCase().replace(/^www\./, ''); } catch { return ''; } }
 const normName = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[.,'\u2019"()&]/g, ' ').replace(/\b(inc|incorporated|corp|corporation|co|company|ltd|limited|llc|plc|gmbh|ag|sa|sas|bv|nv|pvt|private|pte|pty|holdings?|group|technologies|technology|software|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
 
+const LEGAL_FORM = new Set(['inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'ltd', 'limited', 'llc', 'llp', 'plc', 'gmbh', 'ag', 'sa', 'sas', 'sarl', 'bv', 'nv', 'pvt', 'private', 'pte', 'pty', 'oy', 'ab', 'as', 'spa', 'srl', 'kk', 'tbk', 'pt', 'fze', 'fzco', 'fz', 'llc-fz', 'the']);
+export const normStrict = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[.,'’"()&/]/g, ' ').split(/\s+/).filter(w => w && !LEGAL_FORM.has(w)).join(' ');
 interface WdOut { status: SourceStatus; facts: Fact[]; cik?: string; lei?: string; country?: string; industry?: string; website?: string; ticker?: string; candidates: string[] }
 async function readWikidata(name: string, domain: string, deadline: Deadline): Promise<WdOut> {
   const fetched_at = nowIso();
@@ -360,7 +368,8 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     if (subs.length) add('Subsidiaries listed', `${subs.length}${claimVals(e, 'P355').length > 15 ? '+' : ''}: ${subs.join(', ')}`);
     const ex = claimVals(e, 'P414').map(c => { const t = c.qualifiers?.P249?.[0]?.datavalue?.value; return `${labels[qid(c.mainsnak.datavalue?.value)] || ''}${t ? ' (' + String(t) + ')' : ''}`; }).filter(x => x.trim()).slice(0, 2);
     add('Stock exchange listing', ex.join(', '));
-    const ticker = claimVals(e, 'P414').map(c => c.qualifiers?.P249?.[0]?.datavalue?.value).filter(Boolean).map(String)[0];
+    // only a US exchange ticker is used to find SEC filings; a London or Mumbai ticker can belong to another US company
+    const ticker = claimVals(e, 'P414').filter(c => /new york stock exchange|nasdaq|nyse/i.test(labels[qid(c.mainsnak.datavalue?.value)] || '')).map(c => c.qualifiers?.P249?.[0]?.datavalue?.value).filter(Boolean).map(String)[0];
     const pit = (c: WdClaim) => wdTime(c.qualifiers?.P585?.[0]?.datavalue?.value);
     const latest = (p: string) => claimVals(e, p).map(c => ({ c, t: pit(c) })).sort((a, b) => (b.t || '').localeCompare(a.t || ''))[0];
     const emp = latest('P1128');
@@ -383,12 +392,14 @@ async function readGleif(name: string, lei: string | undefined, country: string 
   try {
     let recs: GleifRec[] = [];
     if (lei) { const r = await getJson<{ data?: GleifRec }>(`https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(lei)}`, deadline); if (r.json?.data) recs = [r.json.data]; }
-    if (!recs.length && name) { const r = await getJson<{ data?: GleifRec[] }>(`https://api.gleif.org/api/v1/lei-records?filter[fulltext]=${encodeURIComponent(name)}&page[size]=10`, deadline); recs = (r.json?.data || []).filter(x => normName(x.attributes.entity.legalName.name) === normName(name)); }
+    if (!recs.length && name) { const r = await getJson<{ data?: GleifRec[] }>(`https://api.gleif.org/api/v1/lei-records?filter[fulltext]=${encodeURIComponent(name)}&page[size]=10`, deadline); recs = (r.json?.data || []).filter(x => normStrict(x.attributes.entity.legalName.name) === normStrict(name)); }
     if (!recs.length) return { status: { ...base, state: 'not_found', detail: lei ? `LEI ${lei} not returned` : `no legal entity record whose legal name matches ${name}` }, facts: [] };
     const active = recs.filter(r => (r.attributes.entity.status || '').toUpperCase() === 'ACTIVE');
     const pool = active.length ? active : recs;
     const iso2 = country ? COUNTRY_ISO[country.toLowerCase()] : undefined;
-    const pick = lei ? pool[0] : (iso2 ? pool.find(r => r.attributes.entity.headquartersAddress?.country === iso2 || r.attributes.entity.legalAddress?.country === iso2) : undefined) || pool[0];
+    const inCountry = iso2 ? pool.filter(r => r.attributes.entity.headquartersAddress?.country === iso2 || r.attributes.entity.legalAddress?.country === iso2) : [];
+    const pick = lei ? pool[0] : inCountry.length === 1 ? inCountry[0] : !iso2 && pool.length === 1 ? pool[0] : undefined;
+    if (!pick) return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y is' : 'ies are'} named ${name}${iso2 ? ` but ${inCountry.length === 0 ? 'none' : inCountry.length} in ${iso2}` : ' and the country is not known'}; not matched, to avoid the wrong company` }, facts: [] };
     const a = pick.attributes;
     const url = `https://search.gleif.org/#/record/${a.lei}`;
     const as_of = a.registration.lastUpdateDate ? dayOf(a.registration.lastUpdateDate) : undefined;
@@ -400,7 +411,7 @@ async function readGleif(name: string, lei: string | undefined, country: string 
     add('Registered headquarters (city, country)', [hq?.city, hq?.country].filter(Boolean).join(', '));
     add('Entity status', `${a.entity.status || 'not given'}; LEI registration ${a.registration.status || 'not given'}${a.registration.initialRegistrationDate ? ', first registered ' + dayOf(a.registration.initialRegistrationDate) : ''}`);
     const others = recs.length - 1;
-    return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
+    return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${lei ? ' (the LEI listed in Wikidata)' : iso2 ? ` by legal name and country ${iso2}` : ' by legal name only'}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
   } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] }; }
 }
 const COUNTRY_ISO: Record<string, string> = { 'united states': 'US', 'united states of america': 'US', 'india': 'IN', 'united kingdom': 'GB', 'germany': 'DE', 'france': 'FR', 'singapore': 'SG', 'united arab emirates': 'AE', 'saudi arabia': 'SA', 'australia': 'AU', 'canada': 'CA', 'japan': 'JP', 'netherlands': 'NL', 'sweden': 'SE', 'switzerland': 'CH', 'spain': 'ES', 'italy': 'IT', 'ireland': 'IE', 'israel': 'IL', 'indonesia': 'ID', 'malaysia': 'MY', 'philippines': 'PH', 'vietnam': 'VN', 'thailand': 'TH', 'brazil': 'BR', 'mexico': 'MX', 'south africa': 'ZA', 'nigeria': 'NG', 'kenya': 'KE', 'egypt': 'EG', 'qatar': 'QA', 'denmark': 'DK', 'norway': 'NO', 'finland': 'FI', 'belgium': 'BE', 'austria': 'AT', 'poland': 'PL', 'new zealand': 'NZ', 'south korea': 'KR', 'china': 'CN', 'hong kong': 'HK', 'luxembourg': 'LU' };
@@ -466,16 +477,18 @@ async function secTickers(deadline: Deadline) {
   return tickerCache.rows;
 }
 type SecUnit = { end: string; val: number; fy?: number; fp?: string; form: string; filed: string; start?: string };
-async function readSec(name: string, cikIn: string | undefined, ticker: string | undefined, deadline: Deadline): Promise<{ status: SourceStatus; facts: Fact[]; filings: LookupResult['filings']; fye?: string }> {
+async function readSec(name: string, cikIn: string | undefined, ticker: string | undefined, deadline: Deadline, domain = ''): Promise<{ status: SourceStatus; facts: Fact[]; filings: LookupResult['filings']; fye?: string }> {
   const fetched_at = nowIso();
   const base = { id: 'sec' as const, name: SOURCE_NAMES.sec, fetched_at };
   try {
     let cik = cikIn ? cikIn.replace(/^0+/, '') : '';
+    let nameOnly = false;
     if (!cik) {
       const rows = await secTickers(deadline);
       const byT = ticker ? rows.find(r => r.ticker.toUpperCase() === ticker.toUpperCase()) : undefined;
-      const byN = rows.filter(r => normName(r.title) === normName(name));
+      const byN = rows.filter(r => normStrict(r.title) === normStrict(name));
       const hit = byT || (byN.length === 1 ? byN[0] : undefined);
+      if (hit && !byT) nameOnly = true;
       if (!hit) return { status: { ...base, state: 'not_found', detail: 'not an SEC registrant under this name (SEC filings exist only for US listed or US registered companies)' }, facts: [], filings: [] };
       cik = hit.cik;
     }
@@ -483,11 +496,17 @@ async function readSec(name: string, cikIn: string | undefined, ticker: string |
     const subUrl = `https://data.sec.gov/submissions/CIK${c10}.json`;
     const concepts = ['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'SellingGeneralAndAdministrativeExpense', 'OperatingIncomeLoss'];
     const [sub, ...con] = await Promise.all([
-      getJson<{ name: string; sicDescription?: string; fiscalYearEnd?: string; tickers?: string[]; filings?: { recent?: { form: string[]; filingDate: string[]; accessionNumber: string[]; primaryDocument: string[]; items?: string[] } } }>(subUrl, deadline, SEC_UA),
+      getJson<{ name: string; website?: string; sicDescription?: string; fiscalYearEnd?: string; tickers?: string[]; filings?: { recent?: { form: string[]; filingDate: string[]; accessionNumber: string[]; primaryDocument: string[]; items?: string[] } } }>(subUrl, deadline, SEC_UA),
       ...concepts.map(k => getJson<{ units?: { USD?: SecUnit[] } }>(`https://data.sec.gov/api/xbrl/companyconcept/CIK${c10}/us-gaap/${k}.json`, deadline, SEC_UA).catch(() => ({ status: 0, json: null }))),
     ]);
     if (!sub.json) return { status: { ...base, state: 'unavailable', detail: sub.status === 403 ? 'SEC refused the request (HTTP 403)' : `HTTP ${sub.status}` }, facts: [], filings: [] };
     const s = sub.json;
+    if (nameOnly) {
+      const site = normaliseDomain(String(s.website || ''));
+      if (!domain || !site || !(site === domain || site.endsWith('.' + domain) || domain.endsWith('.' + site))) {
+        return { status: { ...base, state: 'not_found', detail: `an SEC registrant named ${cleanText(s.name)} (CIK ${cik}) exists, but nothing ties it to ${domain || name} (no matching website, CIK or ticker), so it is not used` }, facts: [], filings: [] };
+      }
+    }
     const browse = `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c10}`;
     const facts: Fact[] = [];
     const add = (field: string, value: string, as_of?: string, url = browse) => { if (value) facts.push({ field, value, source: 'sec', source_name: SOURCE_NAMES.sec, source_url: url, fetched_at, as_of }); };
@@ -553,21 +572,12 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const wdP = readWikidata(name, domain, deadline);
   const gdeltP = req.news === false ? null : readGdelt(name || domain.split('.')[0], deadline);
   let siteP = domain ? readWebsite(domain, pages, deadline) : null;
-  const gleifEarly = name ? readGleif(name, undefined, undefined, deadline) : null;
-  const secEarly = req.sec === false || !name ? null : readSec(name, undefined, req.ticker, deadline);
+  if (req.sec !== false) secTickers(deadline).catch(() => null);
   const wd = await wdP;
   if (!domain && wd.website) { domain = normaliseDomain(wd.website); if (domain) siteP = readWebsite(domain, pages, deadline); }
   const label = name || (wd.facts[0]?.value || '').split(':')[0];
-  let gleifP = gleifEarly;
-  if (wd.lei) {
-    const early = gleifEarly ? await gleifEarly : null;
-    gleifP = early && early.status.state === 'found' && early.facts.some(f => f.value.includes(wd.lei as string)) ? Promise.resolve(early) : readGleif(label, wd.lei, wd.country, deadline);
-  } else if (!gleifP && label) gleifP = readGleif(label, undefined, wd.country, deadline);
-  let secP = secEarly;
-  if (req.sec !== false && (wd.cik || (!secP && label))) {
-    const early = secEarly ? await secEarly : null;
-    secP = early && early.status.state === 'found' ? Promise.resolve(early) : readSec(label, wd.cik, req.ticker || wd.ticker, deadline);
-  }
+  const gleifP = label || wd.lei ? readGleif(label, wd.lei, wd.country, deadline) : null;
+  const secP = req.sec !== false && (label || wd.cik) ? readSec(label, wd.cik, req.ticker || wd.ticker, deadline, domain) : null;
   const [site, gleif, sec, gdelt] = await Promise.all([
     siteP ?? Promise.resolve({ status: { id: 'website' as const, name: SOURCE_NAMES.website, state: 'skipped' as const, detail: 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] as PageRead[] }),
     gleifP ?? Promise.resolve({ status: { id: 'gleif' as const, name: SOURCE_NAMES.gleif, state: 'skipped' as const, detail: 'no company name to search', fetched_at: nowIso() }, facts: [] as Fact[] }),

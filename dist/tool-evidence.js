@@ -109,7 +109,10 @@ function toolSection(name, args, r, label) {
                 out.push(`- Budget timing: the fiscal year ends ${(0, evidence_ts_1.q)(fye.value)} (${(0, evidence_ts_1.cite)(fye)}), next on ${fy.date}, ${fy.days} days from today. Put the expansion ask into the budget cycle before that date.`);
             else
                 out.push(`- Budget timing: fiscal year end ${none('fiscal year end')}`);
-            const trig = (0, evidence_ts_1.has)(sig, 'expansion', 'acquisition', 'funding', 'product launch', 'partnership', 'results');
+            const res = (0, evidence_ts_1.has)(sig, 'results')[0];
+            if (res)
+                out.push(`- Latest results: ${(0, evidence_ts_1.sigLine)(res)}. Read it before the next meeting; the economic buyer will measure the plan against it.`);
+            const trig = (0, evidence_ts_1.has)(sig, 'expansion', 'acquisition', 'funding', 'product launch', 'partnership');
             out.push('', '**Expansion triggers in the last 90 days:**');
             if (trig.length)
                 for (const t of trig.slice(0, 5))

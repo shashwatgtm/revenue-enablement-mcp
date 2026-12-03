@@ -18,7 +18,7 @@ export function sourcesBlock(r: LookupResult, label: string): string {
   const n = r.sources.filter(s => s.state === 'found').length;
   out.push('', n === 0 ? `No public data found for ${q(label)} in any source at ${at(r.started_at)}. Everything below that depends on outside data shows MISSING.` : `${n} of ${r.sources.length} sources returned data.`);
   if (r.candidates.length && !r.sources.some(s => s.id === 'wikidata' && s.state === 'found')) out.push('', `Possible matches in Wikidata (not used, to avoid the wrong company): ${r.candidates.map(q).join('; ')}. Give the company website domain to choose one.`);
-  if (r.dropped_blocks > 0) out.push('', `${r.dropped_blocks} page text block${r.dropped_blocks === 1 ? ' was' : 's were'} left out because ${r.dropped_blocks === 1 ? 'it' : 'they'} held contact details or read like instructions.`);
+  if (r.dropped_blocks > 0) out.push('', `${r.dropped_blocks} page text block${r.dropped_blocks === 1 ? ' was' : 's were'} left out because ${r.dropped_blocks === 1 ? 'it' : 'they'} named a person, held contact details or read like instructions.`);
   return out.join('\n');
 }
 

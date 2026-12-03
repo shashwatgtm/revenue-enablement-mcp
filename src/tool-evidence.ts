@@ -104,7 +104,9 @@ export function toolSection(name: string, args: A, r: LookupResult, label: strin
       if (par) out.push(`- Parent organisation: ${q(par.value)} (${cite(par)}). Check whether purchases above a threshold need the parent's sign off.`);
       if (fy) out.push(`- Budget timing: the fiscal year ends ${q(fye!.value)} (${cite(fye!)}), next on ${fy.date}, ${fy.days} days from today. Put the expansion ask into the budget cycle before that date.`);
       else out.push(`- Budget timing: fiscal year end ${none('fiscal year end')}`);
-      const trig = has(sig, 'expansion', 'acquisition', 'funding', 'product launch', 'partnership', 'results');
+      const res = has(sig, 'results')[0];
+      if (res) out.push(`- Latest results: ${sigLine(res)}. Read it before the next meeting; the economic buyer will measure the plan against it.`);
+      const trig = has(sig, 'expansion', 'acquisition', 'funding', 'product launch', 'partnership');
       out.push('', '**Expansion triggers in the last 90 days:**');
       if (trig.length) for (const t of trig.slice(0, 5)) out.push(`- ${t.kind}: ${sigLine(t)}`); else out.push(`- ${none('expansion, funding, acquisition or launch news')}`);
       const risk = has(sig, 'layoffs or restructuring', 'leadership change', 'outage or breach');

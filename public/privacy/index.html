@@ -213,7 +213,7 @@
     <div class="crop"><span class="cm tl" aria-hidden="true"></span><span class="cm tr" aria-hidden="true"></span><span class="cm bl" aria-hidden="true"></span><span class="cm br" aria-hidden="true"></span><h1 id="h1">Privacy policy</h1></div>
     <div class="hx-hero-text"><div class="hx10-split-text">
       <p class="sub">This page explains what the web forms and AI assistants send us and what happens to it. In short, your inputs are used once and never stored on our servers; if you turn on Helix history, your own browser keeps your runs for 30 days, and we only count tool calls.</p>
-      <p class="hx-byline">By <a href="https://gtmhelix.com/about/" rel="author">Shashwat Ghosh</a>, Co-Founder and Fractional CMO, Helix&nbsp;GTM&nbsp;Consulting · Last updated <time datetime="2026-11-13">13 November 2026</time></p>
+      <p class="hx-byline">By <a href="https://gtmhelix.com/about/" rel="author">Shashwat Ghosh</a>, Co-Founder and Fractional CMO, Helix&nbsp;GTM&nbsp;Consulting · Last updated <time datetime="2026-12-03">3 December 2026</time></p>
     </div></div>
   </div>
 </section>
@@ -234,6 +234,7 @@
 <li>The inputs are used once, inside that request, to build the answer. The web form and the MCP address are two small functions that call the same tool code.</li>
 <li>Inputs and answers are not stored on our servers: there is no database, file storage or cache for them. Web and MCP answers are sent with <code>Cache-Control: no-store</code>.</li>
 <li>Our code does not log your inputs or the answers.</li>
+<li>Public account research requests pages from the supplied company domain. The destination receives the page requests and can log them. The requests carry no deal notes, conversation text or other tool input.</li>
 <li>The page does not save what you type in your browser either. It is gone when you close or reload the page.</li>
 <li>There are no accounts and no advertising. Pages count visits with Google Analytics and Ahrefs Web Analytics. Google Analytics sets cookies only if you select Accept in the cookie choice, and Ahrefs sets none. Neither receives what you type into a tool. The usage count below is separate. Fonts are served from this site.</li>
 </ul>
@@ -265,7 +266,7 @@
 <p>We keep no inputs or answers on our servers, so there is nothing of yours for us to find, correct or delete. From 13 November 2026, usage count records keep only the day of the call, not the time, and every record is deleted after 90 days. They cannot be linked to you, so we cannot find or delete one person's records. Netlify's platform logs are kept by Netlify under its policy. Questions: <a href="mailto:shashwat@gtmhelix.com">shashwat@gtmhelix.com</a>.</p>
 
 <h2>Local version</h2>
-<p>The npm package (@shashwatgtmalpha/revenue-enablement-mcp) runs entirely on your own computer and sends nothing to us.</p>
+<p>The npm package (@shashwatgtmalpha/revenue-enablement-mcp) runs on your own computer and sends nothing to us. When you request public account research, it contacts the company website from your computer.</p>
 
 <h2>Changes</h2>
 <p>We will update this page if the handling of data changes. The date at the top shows the latest version.</p>

@@ -1,13 +1,14 @@
 {
   "name": "Revenue Enablement MCP: Sales Execution",
-  "version": "1.2.33",
-  "description": "Deal strategy with 12 tools: account planning, discovery, ROI cases, proposals, email sequences, demos, negotiations, and competitive traps.",
+  "version": "1.3.0",
+  "description": "13 tools for public prospect research, account planning, discovery, ROI cases, proposals, email sequences, demos, negotiations, and competitive traps.",
   "author": "https://github.com/shashwatgtm",
   "license": "MIT",
   "repository": "https://github.com/shashwatgtm/revenue-enablement-mcp",
   "runtime": "node",
   "entry": "dist/index.js",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.30.1"
+    "@modelcontextprotocol/sdk": "^1.30.1",
+    "cheerio": "1.0.0-rc.12"
   }
 }

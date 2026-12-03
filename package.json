@@ -1,8 +1,8 @@
 {
   "name": "@shashwatgtmalpha/revenue-enablement-mcp",
   "mcpName": "io.github.shashwatgtm/revenue-enablement-mcp",
-  "version": "1.2.33",
-  "description": "Revenue Enablement MCP server: account plans, deal strategy, discovery questions, ROI cases, mutual action plans, win/loss reviews, proposals, email sequences, demo scripts, negotiation guides, champion kits and competitive traps. Runs locally over stdio (npm) or hosted over Streamable HTTP.",
+  "version": "1.3.0",
+  "description": "Revenue Enablement MCP server for public prospect research, account plans, deal strategy, discovery questions, ROI cases, mutual action plans, win/loss reviews, proposals, email sequences, demo scripts, negotiation guides, champion kits and competitive traps. Runs locally over stdio (npm) or hosted over Streamable HTTP.",
   "main": "dist/index.js",
   "bin": {
     "revenue-enablement-mcp": "dist/index.js"
@@ -32,7 +32,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "@netlify/blobs": "^10.7.13"
+    "@netlify/blobs": "^10.7.13",
+    "cheerio": "1.0.0-rc.12"
   },
   "devDependencies": {
     "@types/node": "^20.10.0",

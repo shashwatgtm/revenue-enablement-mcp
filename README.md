@@ -1,14 +1,14 @@
-# Revenue Enablement MCP v1.2.33
+# Revenue Enablement MCP v1.3.0
 
 By Helix GTM Consulting (https://gtmhelix.com), built by Shashwat Ghosh, Co-Founder and Fractional CMO.
 
-**Deal Strategy & Sales Enablement Engine**: 12 tools for sales execution, deal management, and revenue acceleration.
+**Deal Strategy & Sales Enablement Engine** with 13 tools for public account research, sales execution, and deal management.
 
 ## Use it hosted (no install)
 
-Add `https://revenue-enablement.gtmhelix.com/mcp` to Claude or ChatGPT as a custom connector, or to Codex or Gemini CLI as an MCP server. It needs no sign-in and always runs the newest version (1.2.33). The same tools run as a free web app with a form per tool at https://revenue-enablement.gtmhelix.com/, and the setup steps are at https://revenue-enablement.gtmhelix.com/connect/.
+Add `https://revenue-enablement.gtmhelix.com/mcp` to Claude or ChatGPT as a custom connector, or to Codex or Gemini CLI as an MCP server. It needs no sign in. Check the server version in the MCP initialize response. The web app with sales tool forms is at https://revenue-enablement.gtmhelix.com/, and the setup steps are at https://revenue-enablement.gtmhelix.com/connect/.
 
-The npm package below can lag behind the hosted server between releases; compare its version with the one the hosted server reports. Use it only if you need a local stdio server.
+This README covers version 1.3.0. The npm package below can lag behind the hosted server between releases; compare its version with the one the hosted server reports. Use it only if you need a local stdio server.
 
 
 [![NPM Version](https://img.shields.io/npm/v/@shashwatgtmalpha/revenue-enablement-mcp)](https://www.npmjs.com/package/@shashwatgtmalpha/revenue-enablement-mcp)
@@ -43,13 +43,13 @@ Add to your `claude_desktop_config.json`:
 
 ## Tools and inputs
 
-Tool names and input formats were checked against `tools/list` of revenue-enablement-mcp 1.2.33 on 17 November 2026. Query `tools/list` for current descriptions.
+Query `tools/list` for the current tool descriptions and input formats.
 
 | # | Tool | Title | What it does |
 |---|---|---|---|
-| 1 | `account_plan_builder` | Account Plan Builder | Helps you decide how to grow an account in the next 90 days. You give the account name, plus contacts, products, threats and notes if you have them. You get a strategic account plan: a power map with one row per contact you name, whitespace analysis, competitive questions, an answer for each objection and a 90 day plan. It does not look the account up. |
-| 2 | `deal_strategy_coach` | Deal Strategy Coach | Helps you decide what to do next to move a deal. You give the deal name and stage, plus competitors, stakeholder positions and blockers. You get a deal health score, a strategy for the stage, next steps and risks to handle. Ask the user to confirm blocker status, economic buyer engagement, incumbent status and project status when those facts affect the score; typed facts take precedence over text. |
-| 3 | `discovery_question_bank` | Discovery Question Bank | Helps you decide what to ask on a discovery call. You give the framework you use (MEDDPICC, BANT, SPICED, Challenger, Gap Selling or all five) and what you already know about the prospect. You get an opening for the conversation, questions in the language of the prospect's sector and on what your solution covers, questions for each part of the framework, a closing and what to say to an objection. It uses only the inputs you give and says which it did not get. |
+| 1 | `account_plan_builder` | Account Plan Builder | Helps you decide how to grow an account in the next 90 days. You give the account name, plus contacts, products, threats and notes if you have them. You get a strategic account plan: a power map with one row per contact you name, whitespace analysis, competitive questions, an answer for each objection and a 90 day plan. Add a prospect domain to cite public statements in the account review. |
+| 2 | `deal_strategy_coach` | Deal Strategy Coach | Helps you decide what to do next to move a deal. You give the deal name and stage, plus competitors, stakeholder positions and blockers. You get a deal health score, a strategy for the stage, next steps and risks to handle. Ask the user to confirm blocker status, economic buyer engagement, incumbent status and project status when those facts affect the score; typed facts take precedence over text. Add a prospect domain for cited public statements to verify with the buyer. |
+| 3 | `discovery_question_bank` | Discovery Question Bank | Helps you decide what to ask on a discovery call. You give the framework you use (MEDDPICC, BANT, SPICED, Challenger, Gap Selling or all five) and what you already know about the prospect. You get an opening for the conversation, questions in the language of the prospect's sector and on what your solution covers, questions for each part of the framework, a closing and what to say to an objection. Add a prospect domain for discovery questions grounded in cited public statements. |
 | 4 | `roi_business_case_builder` | ROI Business Case Builder | Helps you build an ROI case the buyer's finance team can check. You give your solution, its main value driver and the buyer's own figures: an annual value estimate, or current annual cost with the expected improvement percent. With them you get the ROI, payback, three year value and sensitivity. Without them it shows no ROI: it names the inputs to add and gives the structure of the case (the cost lines to price, your quoted results as reference points, the questions to ask). |
 | 5 | `mutual_action_plan_generator` | Mutual Action Plan Generator | Helps you decide what has to happen, by whom and when, for a deal to sign on time. You give the deal name and the target close date, plus the current stage, the buyer's champion, economic buyer and evaluators, known requirements and process steps if you have them. You get a close plan both sides can work from, with milestones, owners and dates. |
 | 6 | `win_loss_analyzer` | Win/Loss Analyzer | Helps you decide why you won or lost and what to change. You give the details of one deal, a competitor pattern or a set of deals. You get a short write up that names the outcome, the stated reason in the buyer's words, what the reason points to and what the buyer weighed, then questions for the review call and sector notes. It adds no figure or reason you did not give, and says what a missing outcome or reason would add. |
@@ -59,6 +59,7 @@ Tool names and input formats were checked against `tools/list` of revenue-enable
 | 10 | `pricing_negotiation_guide` | Pricing Negotiation Guide | Helps you decide how to answer a discount request without giving away margin. You give the negotiation scenario, plus deal value, the discount asked, each side's leverage and who approves. You get a leverage assessment, a value based negotiation strategy, answers to common pushback and a discount approval framework. |
 | 11 | `champion_enablement_kit` | Champion Enablement Kit | Helps you give your champion what they need to sell internally. You give the asset you need (an executive brief, internal business case, objection responses or presentation talking points), your solution, the customer's situation and the objections you expect. You get the asset in the champion's voice with the recommendation, answers to likely questions, the decision requested, a note on the reader and sector notes. It invents no figure or quote. |
 | 12 | `competitive_trap_setter` | Competitive Trap Setter | Helps you decide which questions expose the gaps in your main competitor, without negative selling. You give the named competitor, your solution, your strengths and its weak points as you know them. You get the set up, discovery questions, criteria to establish, reference call questions, requirement and scenario traps, commercial terms and tactics for your stage, with sector notes. Every line comes from your inputs and the sector, and none from an invented fact about the competitor. |
+| 13 | `account_research_lookup` | Account Research Lookup | Fetches a prospect’s public company website for dated announcements, products, published leaders and job titles, technology and partners, and stated priorities. Every result cites its source and fetch time. |
 
 ### Inputs of each tool
 
@@ -67,6 +68,7 @@ Tool names and input formats were checked against `tools/list` of revenue-enable
 | Input | Required | Type | Description |
 |---|---|---|---|
 | `account_name` | Yes | string | Company/account name |
+| `prospect_domain` | No | string | Public prospect hostname. Adds questions or actions with citations from its website. |
 | `industry` | No | string | Industry vertical |
 | `current_arr` | No | number (0 or more) | Current ARR with this account (0 for prospects) |
 | `known_contacts` | No | string | Known contacts and their roles, one per line or separated by semicolons, for example: Head of RevOps (champion); CFO. Each entry becomes one row, so put other notes in account_notes |
@@ -82,6 +84,7 @@ Tool names and input formats were checked against `tools/list` of revenue-enable
 | Input | Required | Type | Description |
 |---|---|---|---|
 | `deal_name` | Yes | string | Deal/opportunity name |
+| `prospect_domain` | No | string | Public prospect hostname. Adds questions or actions with citations from its website. |
 | `deal_stage` | Yes | one of: `prospecting`, `discovery`, `demo`, `proposal`, `negotiation`, `closing`, `stuck` | Current deal stage |
 | `deal_value` | No | number (0 or more) | Deal value in dollars |
 | `days_in_stage` | No | number (0 or more) | Days the deal has been in current stage |
@@ -99,6 +102,7 @@ Tool names and input formats were checked against `tools/list` of revenue-enable
 | Input | Required | Type | Description |
 |---|---|---|---|
 | `framework` | Yes | one of: `meddpicc`, `bant`, `spiced`, `challenger`, `gap_selling`, `all` | Discovery framework to use |
+| `prospect_domain` | No | string | Public prospect hostname. Adds questions or actions with citations from its website. |
 | `prospect_industry` | No | string | Prospect industry for context |
 | `prospect_role` | No | string | Role of person you are meeting with |
 | `known_pain_points` | No | string | Pain points already identified |
@@ -261,6 +265,16 @@ Tool names and input formats were checked against `tools/list` of revenue-enable
 | `business_model` | No | one of: `saas`, `services`, `connectivity`, `transactions`, `marketplace`, `hardware_software`, `investment` | Optional: how you charge (software subscription, services, connectivity, per transaction, marketplace, hardware plus software, or investment management). Read from your other inputs when left out |
 | `your_sector` | No | one of: `logistics_tech`, `fintech`, `saas`, `vertical_saas`, `ai_native`, `ites`, `telecom`, `software`, `cybersecurity`, `other` | Optional: your company's own industry (not your customers'). When given, it decides the sector notes; when left out, the tool reads it from your words and stays neutral if they are unclear. |
 
+#### 13. Account Research Lookup (`account_research_lookup`)
+
+| Input | Required | Type | Description |
+|---|---|---|---|
+| `domain` | Yes | string | Public hostname of the prospect, for example `example.com` |
+
+The connector reads the prospect’s public home page and linked newsroom, press, blog, product, leadership and technology or partner pages. It respects `robots.txt` and fetches up to eight HTML pages with short timeouts. It reports the latest dated announcements it finds and the other facts the company publishes. Each item includes the source URL, publication date when available and UTC fetch time. Unavailable information is marked `MISSING`. Leader information is limited to the published name and job title.
+
+An optional `prospect_domain` adds cited questions to the Discovery Question Bank and cited verification steps to the Deal Strategy Coach or Account Plan Builder. The connector uses those public statements as topics to verify with the buyer.
+
 ## Who Is This For?
 
 ### Primary Users
@@ -358,6 +372,7 @@ Full policy: <https://revenue-enablement.gtmhelix.com/privacy/> (also in [PRIVAC
 
 - **Data collection:** the hosted server receives only the tool name and the inputs of each tool call. The npm package runs on your computer and sends nothing to us.
 - **Use and storage:** inputs are used only to build that call's reply. Inputs and answers are not stored: no database, no files, no cache, no logging of inputs or outputs by our code. Each call adds one anonymous usage record (date and time, site and tool name, app kind, web form or assistant); see the privacy page.
-- **Third-party sharing:** none by us. Netlify hosts the server and processes requests under its own policy (https://www.netlify.com/privacy/). Fonts are served from this site, so loading a page contacts no one else.
+- **Public website research:** when you request account research, the connector makes read only requests to public pages on the supplied company website. The destination sees network requests for those pages. It receives no deal notes or other tool inputs.
+- **Hosting:** Netlify hosts the server and processes requests under its own policy (https://www.netlify.com/privacy/). Fonts are served from this site, so loading a page contacts no one else.
 - **Retention:** we keep no tool inputs or outputs. Netlify keeps its own platform logs under its policy.
 - **Contact:** shashwat@gtmhelix.com

@@ -35,12 +35,12 @@ const REVENUE_PERIOD = String.raw `(?:a year|per year|yearly|annually|a month|pe
 const PERIOD_NAME = String.raw `(?:first (?:year|12 months)|annual(?:ly)?|yearly|(?:per|a) year|monthly|(?:per|a) month)\b`;
 const PERIOD_LABEL = new RegExp(String.raw `\brevenue (?:period|basis)\s*[:=]\s*(${PERIOD_NAME}(?:\s*(?:/|\bor\b|\band\b)\s*${PERIOD_NAME})*)`, 'i');
 const PERIOD_WORDS = new RegExp(String.raw `\b(${PERIOD_NAME}|ACV\b|ARR per (?:new )?customer\b)`, 'i');
-const CONSUMER_AUDIENCE = String.raw `(?:(?:end )?consumers?|(?:private )?(?:individuals?|households?)|families|B2C|D2C)`;
-const BUSINESS_AUDIENCE = String.raw `(?:(?:B2B|business|commercial|corporate|enterprise) (?:customers?|clients?|accounts?)|B2B|business(?:es)?|companies|organi[sz]ations|enterprises?)`;
+const CONSUMER_AUDIENCE = String.raw `(?:(?:(?:end|individual) )?consumers?|(?:private )?(?:individuals?|households?)|families|B2C|D2C)`;
+const BUSINESS_AUDIENCE = String.raw `(?:(?:B2B|business|commercial|corporate|enterprise) (?:customers?|clients?|buyers?|accounts?)|B2B|businesses|companies|organi[sz]ations|enterprises)`;
 const SELLER_SUBJECT = String.raw `(?:we|i|(?:our|my) (?:business|company|firm|service|team))`;
 const CONSUMER_ONLY = new RegExp(String.raw `\b(?:(?:B2C|D2C|consumer)[ -]only|(?:only|exclusively)\s+(?:sell(?:s|ing)?\s+(?:\S+\s+){0,6}?to\s+|serve(?:s|ing)?\s+|to\s+)?${CONSUMER_AUDIENCE}|${CONSUMER_AUDIENCE}\s+(?:only|exclusively))\b`, 'i');
-const SELLER_CONSUMER_SALES = new RegExp(String.raw `\b${SELLER_SUBJECT}\s+(?:sells?\b.{0,100}?\bto|serves?)\s+${CONSUMER_AUDIENCE}\b`, 'i');
-const NO_BUSINESS_CUSTOMERS = new RegExp(String.raw `^(?:${SELLER_SUBJECT}\s+)?(?:(?:(?:have|has)\s+)?(?:no|zero)\s+${BUSINESS_AUDIENCE}|(?:do(?:es)? not|don['’]t|doesn['’]t|never)\s+(?:have|serve|sell to)\s+(?:any\s+)?${BUSINESS_AUDIENCE})\b`, 'i');
+const SELLER_CONSUMER_SALES = new RegExp(String.raw `\b${SELLER_SUBJECT}\s+(?:(?:sells?|offers?|provides?|delivers?)\b.{0,100}?\bto|serves?)\s+${CONSUMER_AUDIENCE}\b`, 'i');
+const NO_BUSINESS_CUSTOMERS = new RegExp(String.raw `^(?:${SELLER_SUBJECT}\s+)?(?:(?:(?:have|has)\s+)?(?:no|zero)|(?:do(?:es)? not|don['’]t|doesn['’]t|never)\s+(?:have|serve|sell to)|(?:not|never)\s+to)\s+(?:any\s+)?${BUSINESS_AUDIENCE}\b`, 'i');
 const ADDS_BUSINESS_CUSTOMERS = new RegExp(String.raw `^\s+(?:and|or)\s+(?:also\s+)?(?:sell to\s+)?${BUSINESS_AUDIENCE}\b`, 'i');
 const OTHER_SELLER = /^(?:(?:a|an|the|our|my|your|their)\s+(?:prospects?|customers?|clients?|buyers?|competitors?|partners?)|they)\b/i;
 const OWN_CUSTOMER_BASE = new RegExp(String.raw `^(?:our|my)\s+(?:customers|clients|buyers)\s+are\s+(?:(?:only|exclusively)\s+)?${CONSUMER_AUDIENCE}\b`, 'i');

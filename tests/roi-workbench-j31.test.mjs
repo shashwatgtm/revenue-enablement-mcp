@@ -81,6 +81,12 @@ test('consumer-only audience evidence blocks the finance paper across the whole 
     'We serve families. We don’t serve corporate clients.',
     // The seller describes the current customer base as private households exclusively.
     'Our customers are exclusively private households.',
+    // Growth describes the business. Households are still the only buyers of the subscriptions.
+    'We sell pet subscriptions only to households and business is growing.',
+    // Individual consumers buy the service and the seller confirms there are no corporate clients.
+    'We provide language tutoring to individual consumers and have no corporate clients.',
+    // The clause after the comma excludes business buyers. Consumers are the sole audience of the tutoring offer.
+    'We offer tutoring to consumers, never to business buyers.',
   ];
   const call = createServer()._requestHandlers.get('tools/call');
   const tagged = 'Ask: ' + monthlyAgency.ask + '\nRecord: ' + monthlyAgency.record + '\nProposal: ' + monthlyAgency.proposal;
@@ -103,6 +109,8 @@ test('consumer-only audience evidence blocks the finance paper across the whole 
   for (const solution of [
     // Both households and companies buy the service, so the seller is not consumer only.
     'We sell subscriptions to households and companies.',
+    // The lack of a business plan says nothing about the audience. The seller also provides training to companies.
+    'We sell workshops to consumers and have no business plan. We also offer training to companies.',
     // The consumer-only audience belongs to the seller's customer. The seller offers software to businesses.
     'We sell software to businesses that serve only households.',
     // The prospect, not the seller of booking software, sells the household subscriptions.

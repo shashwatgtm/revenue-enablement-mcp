@@ -45,7 +45,11 @@ function clauses(text, split) {
 }
 // A day count must describe how long this step takes, such as a review duration.
 // Evidence windows and retention rules can mention days without setting that duration.
-const STEP_DURATION = /^(?:(.*?)\s+)?(?:takes?|lasts?|requires?|needs?|duration(?:\s+is|\s*[:=]))\s*(?:at least\s+)?(\d+)\s+(?:(business|working|calendar)\s+)?days?(?:\s+to\s+(?:complete|finish)(?:\s+the review)?)?\s*[.!?]?$/i;
+const REVIEW = String.raw `(?:(?:the|buyer|customer|external|internal|technical|final)\s+)*(?:security|legal|procurement|finance|privacy|compliance|risk|IT|architecture|vendor|implementation|technical|contract|pilot|evaluation|testing|approval|acceptance|review|assessment|audit|validation|signoff|signature)(?:\s+(?:review|assessment|audit|testing|approval|signoff|sign-off|validation|pilot))?`;
+const EARLIEST_START = new RegExp(String.raw `^(${REVIEW})\s*(?:(?:cannot|can not|can't|must not|will not|won't)\s+(?:start|begin)\s+before|(?:starts?|begins?)\s+(?:no earlier than|on or after|on)|(?:earliest\s+(?:start(?:\s+date)?|availability)(?:\s+is)?\s*[:=]?)|not\s+before|available\s+from)\s*(\d{4}-\d{2}-\d{2})(?=\s|[.,]|$)`, 'i');
+const UNDATED_CONSTRAINT = new RegExp(String.raw `^(?:${REVIEW}|its (?:timing|start|finish)|the (?:timing|start|finish))\b.+\b(?:starts?|begins?|starts? on|begins? on|after|before|available|earliest|deadline|takes?|duration|depends?|awaits?|waits?|subject to|conditional)\b`, 'i');
+const SCHEDULE_EVIDENCE = /\b\d{4}-\d{1,2}-\d{1,2}\b|\b(?:start(?:s|ing)?|begin(?:s|ning)?|finish(?:es|ing)?|complete[sd]?|available|availability|due|deadline|duration|takes?|lasts?)\b[^.;!?]{0,80}\b(?:\d+|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|tomorrow|today|next|later|earlier)\b/i;
+const STEP_DURATION = /^(?:(.*?)\s+)?(?:takes?|lasts?|requires?|needs?|duration(?:\s+is|\s*[:=]))\s*(?:at least\s+)?(\d+)\s+(?:(business|working|calendar)\s+)?days?(?:\s+to\s+(?:complete|finish)(?:\s+the review)?)?\s*[.]?$/i;
 const stepKey = (step) => step.trim().toLowerCase()
     .replace(/\s+/g, ' ')
     .replace(/^the /, '')
@@ -79,8 +83,11 @@ function constrainedPlan(deal, requestedClose, workingClose, notes, requirement,
     const clauses = `${notes}; ${requirement}; ${blockers}`.replace(/\\([.!?])/g, '$1').split(/[;\n]|(?<=[.!?])\s+/).map(x => x.trim()).filter(Boolean);
     const constraints = [];
     for (const clause of clauses) {
-        const match = clause.match(/^(.*?)\b(?:(?:cannot|can not|can't|must not|will not|won't)\s+(?:start|begin)\s+before|(?:starts?|begins?)\s+(?:no earlier than|on or after)|(?:earliest\s+(?:start(?:\s+date)?|availability)(?:\s+is)?\s*[:=]?)|not\s+before|available\s+from)\s*(\d{4}-\d{2}-\d{2})\b/i);
+        const match = clause.match(EARLIEST_START);
         if (!match)
+            continue;
+        const remainder = clause.slice(match[0].length).replace(/^\s*,?\s*(?:and\s+)?/i, '');
+        if (remainder && remainder !== '.' && !STEP_DURATION.test(remainder))
             continue;
         const start = new Date(match[2] + 'T00:00:00Z');
         if (!Number.isFinite(start.getTime()) || (0, dealtext_ts_1.isoDate)(start) !== match[2])
@@ -92,8 +99,14 @@ function constrainedPlan(deal, requestedClose, workingClose, notes, requirement,
         const end = days === null ? null : earliestCompletion(start, days, business);
         constraints.push({ step, date: match[2], days, business, end, note: clause });
     }
-    const unresolvedTiming = clauses.filter(clause => /\b(?:starts?|begins?|available|availability|cannot start|can't start|can not start)\b.{0,35}\b(?:after|before|from|on|until)\s+(?:(?:\d{1,4}[-/ ]|(?:next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month|january|february|march|april|may|june|july|august|september|october|november|december)))/i.test(clause)
-        && !constraints.some(c => c.note === clause));
+    const unresolvedTiming = clauses.filter(clause => {
+        if (constraints.some(c => c.note === clause))
+            return false;
+        if (!SCHEDULE_EVIDENCE.test(clause) && !UNDATED_CONSTRAINT.test(clause))
+            return false;
+        const duration = clause.match(STEP_DURATION);
+        return !duration?.[1] || !constraints.some(c => stepKey(c.step) === stepKey(duration[1]));
+    });
     const closeDates = requestedClose === workingClose
         ? `Requested close: ${requestedClose}.`
         : `Requested close: ${requestedClose}.\n\nProposed working close: ${workingClose}. The requested close falls on a weekend.`;
@@ -105,9 +118,7 @@ function constrainedPlan(deal, requestedClose, workingClose, notes, requirement,
             : `${lateStep.step} cannot finish before ${lateStep.end}`;
         lateReason = `${timing}, after the working close on ${workingClose}. That close is not feasible. Agree a later working close or confirm a change with the review owner.`;
     }
-    const unresolvedReason = lateReason || (constraints.some(c => c.end)
-        ? 'The remaining timing leaves close feasibility unconfirmed.'
-        : 'No close feasibility or review completion date is established.');
+    const unresolvedReason = 'Close feasibility is not established. MISSING: an unconditional full start date and a confirmed review duration for each unresolved constraint.';
     if (unresolvedTiming.length)
         return `# Mutual Action Plan: ${deal}
 
@@ -132,8 +143,8 @@ No step is instructed to start now when the buyer has supplied a later or unreso
         return null;
     const missingDuration = constraints.find(c => c.days === null);
     const reason = lateReason || (missingDuration
-        ? `The close remains unconfirmed because the duration for ${missingDuration.step} is MISSING. Confirm it with the review owner.`
-        : 'The close remains unconfirmed until the buyer agrees the dependencies and verifies the dates with the review owners.');
+        ? `Close feasibility is not established because the duration for ${missingDuration.step} is MISSING. Confirm it with the review owner.`
+        : 'Close feasibility is not established until the buyer agrees the dependencies and verifies the dates with the review owners.');
     return `# Mutual Action Plan: ${deal}
 
 ## Schedule held for the buyer's constraints

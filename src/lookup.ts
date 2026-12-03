@@ -424,9 +424,11 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     let pick: WdEntity | undefined;
     if (domain) pick = list.find(e => site(e).some(h => h === domain || h.endsWith('.' + domain) || domain.endsWith('.' + h)));
     const orgLike = (e: WdEntity) => claimVals(e, 'P856').length > 0 || claimVals(e, 'P452').length > 0 || claimVals(e, 'P159').length > 0;
-    const candidates = list.filter(orgLike).slice(0, 4).map(e => `${cleanText(e.labels?.en?.value || e.id)} (Wikidata ${e.id}; ${clip(cleanText(e.descriptions?.en?.value || 'no description'), 80)}${site(e)[0] ? '; website ' + site(e)[0] : ''})`);
+    // candidates are companies only: never a person (instance of human, Q5), and only items with company properties
+    const company = (e: WdEntity) => !claimVals(e, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5') && (claimVals(e, 'P452').length > 0 || claimVals(e, 'P159').length > 0 || claimVals(e, 'P749').length > 0 || claimVals(e, 'P1128').length > 0 || claimVals(e, 'P414').length > 0);
+    const candidates = list.filter(company).slice(0, 4).map(e => `${cleanText(e.labels?.en?.value || e.id)} (Wikidata ${e.id}; ${clip(cleanText(e.descriptions?.en?.value || 'no description'), 80)}${site(e)[0] ? '; website ' + site(e)[0] : ''})`);
     if (!pick && !domain) {
-      const exact = list.filter(e => orgLike(e) && normName(e.labels?.en?.value || '') === normName(name));
+      const exact = list.filter(e => orgLike(e) && company(e) && normName(e.labels?.en?.value || '') === normName(name));
       if (exact.length === 1) pick = exact[0];
       else if (exact.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one Wikidata item named ${name}; give the company website domain to choose` }, facts: [], candidates };
     }

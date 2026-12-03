@@ -3,6 +3,8 @@ export interface LookupSpec {
     nameKey: string;
     domainKey: string;
     tickerKey?: string;
+    secondKey?: string;
+    secondDomainKey?: string;
     target: 'buyer' | 'competitor';
     noun: string;
     pages: string[];
@@ -16,10 +18,12 @@ export declare const SERVER_INSTRUCTIONS = "Revenue Enablement looks up real com
 export declare function lookupFor(name: string, args: Record<string, unknown>): Promise<{
     r: LookupResult;
     label: string;
+    r2?: LookupResult;
+    label2?: string;
 } | null>;
 export declare function heartCompetitor(r: LookupResult, label: string): string;
 type A = Record<string, unknown>;
 export declare function toolSection(name: string, args: A, r: LookupResult, label: string): string;
-export declare function leadSections(name: string, args: A, r: LookupResult, label: string, regionCountry: string | null): string;
+export declare function leadSections(name: string, args: A, r: LookupResult, label: string, regionCountry: string | null, r2?: LookupResult, label2?: string): string;
 export {};
 //# sourceMappingURL=tool-evidence.d.ts.map

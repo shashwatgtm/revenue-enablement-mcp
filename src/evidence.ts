@@ -43,7 +43,7 @@ export function evidenceBlock(r: LookupResult, label: string, opts: { maxBlocks?
     }
   } else out.push('', `- Website pages: MISSING (${q(r.sources.find(s => s.id === 'website')?.detail || 'not read')}).`);
   if (r.news.length) {
-    out.push('', '**News naming the company, last 90 days (GDELT):**');
+    out.push('', "**News and announcements, newest first (GDELT news index and the company's own feed):**");
     for (const n of r.news.slice(0, 6)) out.push(newsLine(n));
   }
   if (r.filings.length) {

@@ -3743,6 +3743,7 @@ for (const [toolName, spec] of Object.entries(LOOKUP_TOOLS)) {
   const props = ((tool.inputSchema as { properties?: Record<string, unknown> }).properties ??= {});
   props[spec.nameKey] = { type: 'string', description: spec.nameDescription };
   props[spec.domainKey] = { type: 'string', description: spec.domainDescription };
+  if (spec.secondDomainKey) props[spec.secondDomainKey] = { type: 'string', description: 'Website domain of the first competitor you name, for example "vanta.com". Optional. The tool also looks up that competitor\'s own pages and registry facts.' };
   if (spec.tickerKey) props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
   const schema = tool.inputSchema as { required?: string[] };
   schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
@@ -3792,7 +3793,7 @@ export function createServer(): Server {
         if (/\n### /.test(viaLookup)) { regionText = viaLookup.replace('These checks use the market context in your description.', `These checks use the country found in the lookup (${escapeText(country)}).`); regionCountry = country; }
       }
     }
-    const lead = looked ? leadSections(name, args as Record<string, unknown>, looked.r, looked.label, regionCountry) + '\n\n' : '';
+    const lead = looked ? leadSections(name, args as Record<string, unknown>, looked.r, looked.label, regionCountry, looked.r2, looked.label2) + '\n\n' : '';
 
 
     try {

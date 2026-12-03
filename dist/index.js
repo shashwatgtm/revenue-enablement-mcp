@@ -3689,6 +3689,8 @@ for (const [toolName, spec] of Object.entries(tool_evidence_ts_1.LOOKUP_TOOLS)) 
     const props = (tool.inputSchema.properties ??= {});
     props[spec.nameKey] = { type: 'string', description: spec.nameDescription };
     props[spec.domainKey] = { type: 'string', description: spec.domainDescription };
+    if (spec.secondDomainKey)
+        props[spec.secondDomainKey] = { type: 'string', description: 'Website domain of the first competitor you name, for example "vanta.com". Optional. The tool also looks up that competitor\'s own pages and registry facts.' };
     if (spec.tickerKey)
         props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
     const schema = tool.inputSchema;
@@ -3737,7 +3739,7 @@ function createServer() {
                 }
             }
         }
-        const lead = looked ? (0, tool_evidence_ts_1.leadSections)(name, args, looked.r, looked.label, regionCountry) + '\n\n' : '';
+        const lead = looked ? (0, tool_evidence_ts_1.leadSections)(name, args, looked.r, looked.label, regionCountry, looked.r2, looked.label2) + '\n\n' : '';
         try {
             const result = (0, pricing_lines_ts_1.pricingLines)(name, executeTool(name, args));
             return {

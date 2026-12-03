@@ -70,7 +70,7 @@ function evidenceBlock(r, label, opts = {}) {
     else
         out.push('', `- Website pages: MISSING (${(0, exports.q)(r.sources.find(s => s.id === 'website')?.detail || 'not read')}).`);
     if (r.news.length) {
-        out.push('', '**News naming the company, last 90 days (GDELT):**');
+        out.push('', "**News and announcements, newest first (GDELT news index and the company's own feed):**");
         for (const n of r.news.slice(0, 6))
             out.push((0, exports.newsLine)(n));
     }

@@ -13,7 +13,7 @@ const buyerName = (who) => `The ${who} company's name, for example "Darktrace". 
 const buyerDomain = (who) => `The ${who} company's own website domain, for example "darktrace.com". Optional but recommended: it picks the right company and lets the tool read the company's own public pages (robots.txt respected). Format is text.`;
 exports.LOOKUP_TOOLS = {
     account_plan_builder: { nameKey: 'account_name', domainKey: 'account_domain', target: 'buyer', noun: 'account', pages: ['about', 'newsroom', 'careers', 'customers'], nameDescription: buyerName('account'), domainDescription: buyerDomain('account') },
-    deal_strategy_coach: { nameKey: 'buyer_company', domainKey: 'buyer_domain', target: 'buyer', noun: 'buyer', pages: ['about', 'newsroom', 'careers', 'security'], nameDescription: buyerName('buyer'), domainDescription: buyerDomain('buyer') },
+    deal_strategy_coach: { nameKey: 'buyer_company', domainKey: 'buyer_domain', secondKey: 'competitors', secondDomainKey: 'competitor_domain', target: 'buyer', noun: 'buyer', pages: ['about', 'newsroom', 'careers', 'security'], nameDescription: buyerName('buyer'), domainDescription: buyerDomain('buyer') },
     discovery_question_bank: { nameKey: 'prospect_company', domainKey: 'prospect_domain', target: 'buyer', noun: 'prospect', pages: ['about', 'products', 'careers', 'newsroom'], nameDescription: buyerName('prospect'), domainDescription: buyerDomain('prospect') },
     roi_business_case_builder: { nameKey: 'customer_name', domainKey: 'customer_domain', tickerKey: 'customer_ticker', target: 'buyer', noun: 'buyer', pages: ['about', 'careers'], nameDescription: buyerName('buyer'), domainDescription: buyerDomain('buyer') },
     mutual_action_plan_generator: { nameKey: 'buyer_company', domainKey: 'buyer_domain', target: 'buyer', noun: 'buyer', pages: ['security', 'about', 'newsroom'], nameDescription: buyerName('buyer'), domainDescription: buyerDomain('buyer') },
@@ -27,7 +27,7 @@ exports.LOOKUP_TOOLS = {
 exports.DROPPED_TOOLS = ['proposal_section_writer', 'win_loss_analyzer'];
 exports.LOOKUP_DESCRIPTIONS = {
     account_plan_builder: "90 day account plan for a named account. Looks up the account at call time (its own website pages, Wikidata including listed subsidiaries, the GLEIF legal entity record, SEC EDGAR filings when it is a US filer, and GDELT news from the last 90 days), cites each fact with its source link and date, reads each buying role with the Helix HEART x JTBD method, and maps whitespace by subsidiary and the next fiscal year end. Shows MISSING where a source has nothing. Company facts only, no personal data. ",
-    deal_strategy_coach: "Deal review for a B2B sale. Looks up the buyer company at call time (its own website pages, Wikidata, the GLEIF legal entity record, GDELT news from the last 90 days, and SEC EDGAR filings including 8-K items when it is a US filer), ties each deal risk to a dated, cited account signal (leadership change, restructuring, acquisition, breach, fiscal year end), reads each buying role with the Helix HEART x JTBD method, and names what to do next. Company facts only, no personal data. ",
+    deal_strategy_coach: "Deal review for a B2B sale. Looks up the buyer company, and the first competitor you name, at call time (its own website pages, Wikidata, the GLEIF legal entity record, GDELT news from the last 90 days, and SEC EDGAR filings including 8-K items when it is a US filer), ties each deal risk to a dated, cited account signal (leadership change, restructuring, acquisition, breach, fiscal year end), reads each buying role with the Helix HEART x JTBD method, and names what to do next. Company facts only, no personal data. ",
     discovery_question_bank: "Discovery questions for a named prospect. Looks up the prospect at call time (its own website pages including products and careers, Wikidata, GLEIF, SEC EDGAR when a US filer, GDELT news from the last 90 days) and opens each question with a dated, cited fact about the company, naming the MEDDPICC slot it fills; generic questions appear only where no fact exists and are labelled so. Company facts only, no personal data. ",
     roi_business_case_builder: "ROI case checked against the buyer's own public figures. Looks up the buyer at call time (SEC EDGAR annual revenue, SG&A and operating income when a US filer; Wikidata employees and revenue otherwise; GLEIF; its website), shows your typed cost and value as a share of the filed figures with period and form cited, and flags figures that cannot fit the business. Filed figures not found show MISSING. Any B2B seller's case is in scope. ",
     mutual_action_plan_generator: "Mutual action plan dated against the buyer's own calendar. Looks up the buyer at call time (SEC EDGAR fiscal year end when a US filer, its security or trust page and stated certifications, Wikidata and GLEIF for country and entity, GDELT news from the last 90 days) and adds the budget date, the security review step and a re-confirmation step for any change news, each cited with link and date, plus the Helix regulator notes for the buyer's country. Company facts only, no personal data. ",
@@ -45,8 +45,13 @@ async function lookupFor(name, args) {
     const company = typeof args[spec.nameKey] === 'string' ? String(args[spec.nameKey]) : '';
     const domain = typeof args[spec.domainKey] === 'string' ? String(args[spec.domainKey]) : '';
     const ticker = spec.tickerKey && typeof args[spec.tickerKey] === 'string' ? String(args[spec.tickerKey]) : undefined;
-    const r = await (0, lookup_ts_1.companyLookup)({ name: company, domain, ticker, pages: spec.pages });
-    return { r, label: company || r.query.domain || domain };
+    const second = spec.secondKey && typeof args[spec.secondKey] === 'string' ? String(args[spec.secondKey]).split(/[,;\n]| and | or /)[0].trim() : '';
+    const secondDomain = spec.secondDomainKey && typeof args[spec.secondDomainKey] === 'string' ? String(args[spec.secondDomainKey]) : '';
+    const [r, r2] = await Promise.all([
+        (0, lookup_ts_1.companyLookup)({ name: company, domain, ticker, pages: spec.pages }),
+        second || secondDomain ? (0, lookup_ts_1.companyLookup)({ name: second, domain: secondDomain, pages: ['pricing', 'security', 'customers', 'newsroom'], news: false }) : Promise.resolve(undefined),
+    ]);
+    return { r, label: company || r.query.domain || domain, r2, label2: r2 ? second || r2.query.domain : undefined };
 }
 // Competitor read: HEART is how buying roles judge a seller, so for a competitor the same five letters read its public proof.
 function heartCompetitor(r, label) {
@@ -127,7 +132,8 @@ function toolSection(name, args, r, label) {
                 [['layoffs or restructuring'], 'Expect budget scrutiny: tie the case to cost removed, and offer a smaller first phase.'],
                 [['acquisition'], "Ask whether the acquiring or acquired company's systems will decide; integration can pause new purchases."],
                 [['outage or breach', 'regulation'], 'Lead with the security and compliance review; bring the evidence pack early.'],
-                [['funding', 'results', 'expansion'], 'Budget may be open: anchor the case to the growth the company has announced.'],
+                [['funding', 'expansion'], 'Budget may be open: anchor the case to the growth the company has announced.'],
+                [['results'], 'Read the latest results before the next call: the economic buyer will judge the case against them.'],
             ];
             let any = false;
             for (const [kinds, action] of rules) {
@@ -165,7 +171,7 @@ function toolSection(name, args, r, label) {
             for (const t of (0, evidence_ts_1.has)(sig, 'expansion', 'product launch', 'acquisition', 'funding', 'partnership', 'layoffs or restructuring', 'leadership change').slice(0, 3))
                 qs.push(`"I saw this ${t.kind} item: ${(0, evidence_ts_1.sigLine)(t)}. How does it change your priorities for this quarter?" (MEDDPICC: ${t.kind === 'leadership change' ? 'Economic buyer' : t.kind === 'layoffs or restructuring' ? 'Metrics' : 'Identify pain'})`);
             if (rev)
-                qs.push(`"Your last annual report shows ${(0, evidence_ts_1.q)(rev.value.split(', 10-K')[0])} (${(0, evidence_ts_1.cite)(rev)}). Which number would this project have to move for the budget holder to sign?" (MEDDPICC: Metrics)`);
+                qs.push(rev.source === 'sec' ? `"Your last annual report shows revenue of ${(0, evidence_ts_1.q)(rev.value.split(', 10-K')[0])} (${(0, evidence_ts_1.cite)(rev)}). Which number would this project have to move for the budget holder to sign?" (MEDDPICC: Metrics)` : `"Public records put your revenue at ${(0, evidence_ts_1.q)(rev.value)} (${(0, evidence_ts_1.cite)(rev)}). Is that still the right scale, and which number would this project have to move for the budget holder to sign?" (MEDDPICC: Metrics)`);
             if (fye)
                 qs.push(`"Your fiscal year ends ${(0, evidence_ts_1.q)(fye.value)} (${(0, evidence_ts_1.cite)(fye)}). When is next year's budget set, and who signs it?" (MEDDPICC: Decision process, Paper process)`);
             if (certs.length)
@@ -241,7 +247,7 @@ function toolSection(name, args, r, label) {
             if (careers && careers.job_links > 0)
                 facts.push(`Your careers page shows ${careers.job_links} job links (${(0, evidence_ts_1.link)(careers.url)}, fetched ${(0, lookup_ts_1.dayOf)(careers.fetched_at)}).`);
             if (rev)
-                facts.push(`Your latest annual report shows ${(0, evidence_ts_1.q)(rev.value.split(', 10-K')[0])} (${(0, evidence_ts_1.cite)(rev)}).`);
+                facts.push(rev.source === 'sec' ? `Your latest annual report shows revenue of ${(0, evidence_ts_1.q)(rev.value.split(', 10-K')[0])} (${(0, evidence_ts_1.cite)(rev)}).` : `Public records put your revenue at ${(0, evidence_ts_1.q)(rev.value)} (${(0, evidence_ts_1.cite)(rev)}).`);
             const n = Math.max(1, Math.min(7, Number(args.num_emails) || 4));
             if (facts.length)
                 for (let i = 0; i < n; i++)
@@ -364,9 +370,12 @@ function toolSection(name, args, r, label) {
     }
     return out.join('\n');
 }
-function leadSections(name, args, r, label, regionCountry) {
+function leadSections(name, args, r, label, regionCountry, r2, label2) {
     const spec = exports.LOOKUP_TOOLS[name];
-    const parts = [(0, evidence_ts_1.sourcesBlock)(r, label), (0, evidence_ts_1.evidenceBlock)(r, label), spec.target === 'buyer' ? (0, evidence_ts_1.heartRead)(r, label, regionCountry) : heartCompetitor(r, label), toolSection(name, args, r, label), `## ${spec.target === 'buyer' ? 'Plan' : 'Guide'} from your inputs`];
+    const parts = [(0, evidence_ts_1.sourcesBlock)(r, label), (0, evidence_ts_1.evidenceBlock)(r, label), spec.target === 'buyer' ? (0, evidence_ts_1.heartRead)(r, label, regionCountry) : heartCompetitor(r, label), toolSection(name, args, r, label)];
+    if (r2 && label2)
+        parts.push((0, evidence_ts_1.sourcesBlock)(r2, label2).replace('## What we looked up:', '## What we looked up about the competitor:'), (0, evidence_ts_1.evidenceBlock)(r2, label2, { maxBlocks: 1 }), heartCompetitor(r2, label2), toolSection('competitive_trap_setter', {}, r2, label2));
+    parts.push(`## ${spec.target === 'buyer' ? 'Plan' : 'Guide'} from your inputs`);
     return parts.join('\n\n');
 }
 //# sourceMappingURL=tool-evidence.js.map

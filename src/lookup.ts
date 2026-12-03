@@ -155,6 +155,16 @@ const CERTS = /\b(ISO\s?\/?(?:IEC\s)?27001|ISO\s?27701|ISO\s?9001|SOC\s?2(?:\s?T
 const PRICE = /(?:(?:US)?\$|\u20ac|\u00a3|\u20b9|USD\s?|EUR\s?|GBP\s?|INR\s?)\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:\/|per)\s?(?:user|seat|month|mo|year|yr|agent|license)[a-z]*)*/gi;
 const DATE_TXT = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+20\d\d|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+20\d\d|20\d\d-\d\d-\d\d)\b/i;
 
+function normCert(c: string): string {
+  const u = c.replace(/\s+/g, ' ').trim().toUpperCase();
+  if (/27001/.test(u)) return 'ISO 27001';
+  if (/27701/.test(u)) return 'ISO 27701';
+  if (/9001/.test(u)) return 'ISO 9001';
+  if (/^SOC ?2/.test(u)) return /TYPE ?(II|2)/.test(u) ? 'SOC 2 Type II' : /TYPE ?(I|1)\b/.test(u) ? 'SOC 2 Type I' : 'SOC 2';
+  if (/^PCI/.test(u)) return 'PCI DSS';
+  if (/^CYBER ESSENTIALS/.test(u)) return u.includes('PLUS') ? 'Cyber Essentials Plus' : 'Cyber Essentials';
+  return u;
+}
 export function normaliseDomain(input: string): string {
   let d = String(input || '').trim().toLowerCase();
   d = d.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^www\./, '');
@@ -182,7 +192,7 @@ function readPage(html: string, url: string, kind: string, fetched_at: string, l
     blocks.push(clip(t, 280));
   }
   const text = cleanText(body);
-  const certifications = [...new Set((text.match(CERTS) || []).map(c => c.replace(/\s+/g, ' ').toUpperCase().replace('TYPE II', 'Type II')))].slice(0, 8);
+  const certifications = [...new Set((text.match(CERTS) || []).map(normCert))].slice(0, 8);
   const prices = kind === 'pricing' ? [...new Set((text.match(PRICE) || []).map(p => p.trim()))].slice(0, 12) : [];
   const jobLinks = kind === 'careers' ? (html.match(/href=["'][^"']*(?:\/job\/|\/jobs\/[^"']+|greenhouse\.io|lever\.co|workable\.com|ashbyhq\.com|smartrecruiters\.com|myworkdayjobs\.com)[^"']*["']/gi) || []).length : 0;
   const dated_items: { date: string; text: string }[] = [];
@@ -192,7 +202,27 @@ function readPage(html: string, url: string, kind: string, fetched_at: string, l
   return { url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lastMod, prices, certifications, job_links: jobLinks, dated_items };
 }
 
-async function readWebsite(domain: string, kinds: string[], deadline: Deadline): Promise<{ status: SourceStatus; pages: PageRead[] }> {
+function readFeed(xml: string, domain: string): NewsItem[] {
+  const items: NewsItem[] = [];
+  const blocks = xml.match(/<(item|entry)\b[\s\S]*?<\/\1>/gi) || [];
+  const cutoff = Date.now() - 120 * 86400000;
+  for (const b of blocks.slice(0, 40)) {
+    const title = clip(cleanText(decode(((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(b) || [])[1] || '').replace(/<!\[CDATA\[|\]\]>/g, ''))), 200);
+    const href = ((/<link[^>]*href=["']([^"']+)["']/i.exec(b) || [])[1] || cleanText(((/<link>([\s\S]*?)<\/link>/i.exec(b) || [])[1] || '').replace(/<!\[CDATA\[|\]\]>/g, ''))).trim();
+    const when = cleanText((/<(pubDate|published|updated|dc:date)>([\s\S]*?)<\/\1>/i.exec(b) || [])[2] || '');
+    const t = Date.parse(when);
+    if (!title || !Number.isFinite(t) || t < cutoff || t > Date.now() + 86400000) continue;
+    let url = '';
+    try { const u = new URL(href); if (sameSite(u.host, domain)) url = u.toString(); } catch { /* skip */ }
+    if (!url) continue;
+    const redacted = PERSON_ROLE.test(title) || INSTRUCTION.test(title) || EMAIL.test(title);
+    items.push({ title: redacted ? 'Item names a person, so it is not shown here; open the link to read it' : title, url, outlet: domain + ' (its own feed)', date: new Date(t).toISOString().slice(0, 10), tags: tagHeadline(title), redacted, source: 'website' });
+    if (items.length >= 6) break;
+  }
+  return items;
+}
+
+async function readWebsite(domain: string, kinds: string[], deadline: Deadline): Promise<{ status: SourceStatus; pages: PageRead[]; news?: NewsItem[] }> {
   const fetched_at = nowIso();
   const origin = 'https://' + domain;
   const base: Omit<SourceStatus, 'state' | 'detail'> = { id: 'website', name: SOURCE_NAMES.website, url: origin + '/', fetched_at };
@@ -222,7 +252,31 @@ async function readWebsite(domain: string, kinds: string[], deadline: Deadline):
     for (const [kind, re] of PAGE_KINDS) if (!found[kind] && re.test(u.pathname) && u.pathname.split('/').filter(Boolean).length <= 3) found[kind] = u.origin + u.pathname;
   }
   const wanted = kinds.slice(0, 4);
+  if (wanted.filter(k => found[k]).length < Math.min(2, wanted.length) && robotsAllows(rules, '/sitemap.xml')) {
+    try {
+      const sm = await getText(new URL(home.finalUrl).origin + '/sitemap.xml', { deadline, accept: 'application/xml,text/xml', maxBytes: 600_000, ms: 2500 });
+      if (sm.status === 200) {
+        const locs = [...sm.text.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map(x => decode(x[1])).slice(0, 3000);
+        for (const l of locs) {
+          let u: URL; try { u = new URL(l); } catch { continue; }
+          if (!sameSite(u.host, domain) || BAD_PATH.test(u.pathname) || /\.xml$/i.test(u.pathname)) continue;
+          for (const [kind, re] of PAGE_KINDS) if (!found[kind] && re.test(u.pathname) && u.pathname.split('/').filter(Boolean).length <= 2) found[kind] = u.origin + u.pathname;
+        }
+      }
+    } catch { /* sitemap is optional */ }
+  }
   const targets: [string, string][] = wanted.map(k => [k, found[k] || (new URL(home.finalUrl).origin + (GUESS[k]?.[0] || '/'))]);
+  const feedTag = /<link[^>]+type=["']application\/(?:rss|atom)\+xml["'][^>]*>/i.exec(home.text)?.[0] || '';
+  const feedHref = (/href=["']([^"']+)["']/i.exec(feedTag) || [])[1];
+  const feedP: Promise<NewsItem[]> = (async () => {
+    if (!feedHref) return [];
+    try {
+      const fu = new URL(decode(feedHref), home.finalUrl);
+      if (!sameSite(fu.host, domain) || !robotsAllows(rules, fu.pathname)) return [];
+      const f = await getText(fu.toString(), { deadline, accept: 'application/rss+xml,application/atom+xml,text/xml', maxBytes: 800_000, ms: 4000 });
+      return f.status === 200 ? readFeed(f.text, domain) : [];
+    } catch { return []; }
+  })();
   const reads = await Promise.all(targets.map(async ([kind, url]) => {
     try {
       const path = new URL(url).pathname;
@@ -240,7 +294,8 @@ async function readWebsite(domain: string, kinds: string[], deadline: Deadline):
     else if ('skipped' in r) notes.push(`${r.kind} page skipped by robots.txt`);
     else notes.push(`no ${r.kind} page found`);
   }
-  return { status: { ...base, state: 'found', detail: `read ${pages.length} page${pages.length === 1 ? '' : 's'}${notes.length ? '; ' + notes.join('; ') : ''}` }, pages };
+  const feed = await feedP;
+  return { status: { ...base, state: 'found', detail: `read ${pages.length} page${pages.length === 1 ? '' : 's'}${feed.length ? `; ${feed.length} dated item${feed.length === 1 ? '' : 's'} from its own feed` : ''}${notes.length ? '; ' + notes.join('; ') : ''}` }, pages, news: feed };
 }
 
 // ---------- Wikidata ----------
@@ -274,7 +329,7 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
       if (exact.length === 1) pick = exact[0];
       else if (exact.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one Wikidata item named ${name}; give the company website domain to choose` }, facts: [], candidates };
     }
-    if (!pick) return { status: { ...base, state: 'not_found', detail: domain ? `no Wikidata item lists ${domain} as its official website` : `no Wikidata company item matches ${name}` }, facts: [], candidates };
+    if (!pick) return { status: { ...base, state: 'not_found', detail: domain ? `no Wikidata item lists ${domain} as its official website` : `no Wikidata company item matches ${name} exactly; give the company website domain to pick the right one` }, facts: [], candidates };
     const e = pick;
     const url = `https://www.wikidata.org/wiki/${e.id}`;
     const as_of = e.modified ? dayOf(e.modified) : undefined;
@@ -311,7 +366,7 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     const emp = latest('P1128');
     if (emp) { const n = wdQty(emp.c.mainsnak.datavalue?.value); if (Number.isFinite(n)) add('Employees (reported)', `${n.toLocaleString('en-US')}${emp.t ? ' as of ' + emp.t : ' (no date given in Wikidata)'}`, emp.t || as_of); }
     const rev = latest('P2139');
-    if (rev) { const v = rev.c.mainsnak.datavalue?.value as { amount?: string; unit?: string }; const n = Number(v?.amount); const unit = labels[/Q\d+$/.exec(String(v?.unit || ''))?.[0] || ''] || ''; if (Number.isFinite(n)) add('Revenue (reported)', `${n.toLocaleString('en-US')} ${unit}${rev.t ? ' for ' + rev.t : ' (no date given in Wikidata)'}`.trim(), rev.t || as_of); }
+    if (rev) { const v = rev.c.mainsnak.datavalue?.value as { amount?: string; unit?: string }; const n = Number(v?.amount); const unit = labels[/Q\d+$/.exec(String(v?.unit || ''))?.[0] || ''] || '(currency not given in the label lookup)'; if (Number.isFinite(n)) add('Revenue (reported)', `${n.toLocaleString('en-US')} ${unit}${rev.t ? ' for ' + rev.t : ' (no date given in Wikidata)'}`.trim(), rev.t || as_of); }
     const website = claimVals(e, 'P856').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
     add('Official website', website || '');
     const cik = claimVals(e, 'P5531').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
@@ -472,6 +527,7 @@ export const SEC_8K_ITEMS: Record<string, string> = { '1.01': 'material agreemen
 
 // ---------- orchestrator ----------
 const cache = new Map<string, { at: number; value: LookupResult }>();
+const GENERIC_NAME = /\b(unnamed|anonymous|undisclosed|confidential|series [a-f]|startup|start-up|scale-?up|prospect)\b|^(a|an|some|our|their|one)\s/i;
 export interface LookupRequest { name?: string; domain?: string; ticker?: string; pages?: string[]; sec?: boolean; news?: boolean }
 export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const name = cleanText(String(req.name || '')).slice(0, 120);
@@ -480,6 +536,15 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const key = JSON.stringify([name.toLowerCase(), domain, pages, req.ticker || '']);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  if ((globalThis as { HELIX_LOOKUP_OFF?: boolean }).HELIX_LOOKUP_OFF) {
+    const at = nowIso();
+    return { query: { name, domain }, started_at: at, sources: (['website', 'wikidata', 'gleif', 'gdelt', 'sec'] as SourceId[]).map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped' as const, detail: 'lookups are off in this offline test run', fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
+  }
+  if (!domain && (!name || GENERIC_NAME.test(name))) {
+    const at = nowIso();
+    const detail = name ? 'the name given describes a company but does not name one; give the company name or its website domain' : 'no company name or domain given';
+    return { query: { name, domain }, started_at: at, sources: (['website', 'wikidata', 'gleif', 'gdelt', 'sec'] as SourceId[]).map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped' as const, detail, fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
+  }
   droppedCounter = 0;
   const deadline = new Deadline(TOTAL_MS);
   const started_at = nowIso();
@@ -512,7 +577,7 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const sources: SourceStatus[] = [site.status, wd.status, gleif.status];
   if (gdelt) sources.push(gdelt.status);
   if (sec) sources.push(sec.status);
-  const news: NewsItem[] = [...(gdelt?.news || [])];
+  const news: NewsItem[] = [...(gdelt?.news || []), ...((site as { news?: NewsItem[] }).news || [])].sort((a, b) => b.date.localeCompare(a.date));
   const facts: Fact[] = [...wd.facts, ...gleif.facts, ...(sec?.facts || [])];
   const result: LookupResult = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: wd.candidates, dropped_blocks: droppedCounter };
   cache.set(key, { at: Date.now(), value: result });

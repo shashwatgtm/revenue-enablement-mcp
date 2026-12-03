@@ -2,16 +2,18 @@
 // current one to the close, more time for the evaluation). What changed is what the plan says: the business model decides the steps (a per
 // message deal gets test sends, a services deal a transition, a device deal a pilot with devices), each requirement is its own criterion with
 // its own test, each blocker gets an answer that fits it, and the buyer's own process steps become milestones. What was not given is listed once.
-import { addWorkdays, describeWith, isoDate, joinList, onOrAfterWorkday, onOrBeforeWorkday, parseContacts, solutionBrief, upperFirst, weekdayName, workdaysBetween, type Contact } from './dealtext.ts';
+import { addWorkdays, describeWith, isoDate, joinList, onOrAfterWorkday, onOrBeforeWorkday, parseContacts, solutionBrief, upperFirst, workdaysBetween, type Contact } from './dealtext.ts';
 import { roleFor } from './answers.ts';
 import { buyerContextFor } from './verticals.ts';
 import { answerQuestion, briefOf, readModel, reframeSector, sellerOffers, cleanBrief, dedupeAnswers, sellerWords, cleanIndustry, industryFromTitle, lowerStart, modelWords, ownerKind, partsOf, quoted, readRole, some, stripEnd, type Deps, type QACtx } from './rw1-common.ts';
 import { concernOf, type ConcernId } from './concern-types.ts';
 import { readSignal } from './text-signals.ts';
+import { renderScheduleRisk, scheduleBuyerSteps, type BuyerStep } from './echo-layer.ts';
 
 type Who = 'champion' | 'eb' | 'seller' | 'se' | 'both' | 'it' | 'security' | 'risk' | 'proc' | 'finance' | 'eval';
-interface Step { m: string; who: Who; owner?: string }
+interface Step { m: string; who: Who; owner?: string; buyerStep?: BuyerStep }
 const STAGE_ORDER = ['discovery', 'evaluation', 'proposal', 'negotiation', 'procurement'];
+const PHASE_ORDER = [...STAGE_ORDER, 'close'];
 const STAGE_NAME: Record<string, string> = { discovery: 'Discovery', evaluation: 'Evaluation', proposal: 'Business Case & Alignment', negotiation: 'Commercial & Legal', procurement: 'Procurement' };
 const STAGE_AIM: Record<string, string> = {
   discovery: 'Agree what the buyer will judge the deal by and who must say yes.',
@@ -40,34 +42,86 @@ function clauses(text: string, split: (s: string) => string[]): string[] {
   return lead && spread.length ? [lead, ...spread] : spread.length ? spread : [text];
 }
 
+// A day count must describe how long this step takes, such as a review duration.
+// Evidence windows and retention rules can mention days without setting that duration.
+const REVIEW = String.raw`(?:(?:the|buyer|customer|external|internal|technical|final)\s+)*(?:security|legal|procurement|finance|privacy|compliance|risk|IT|architecture|vendor|implementation|technical|contract|pilot|evaluation|testing|approval|acceptance|review|assessment|audit|validation|signoff|signature)(?:\s+(?:review|assessment|audit|testing|approval|signoff|sign-off|validation|pilot))?`;
+const EARLIEST_START = new RegExp(String.raw`^(${REVIEW})\s*(?:(?:cannot|can not|can't|must not|will not|won't)\s+(?:start|begin)\s+before|(?:starts?|begins?)\s+(?:no earlier than|on or after|on)|(?:earliest\s+(?:start(?:\s+date)?|availability)(?:\s+is)?\s*[:=]?)|not\s+before|available\s+from)\s*(\d{4}-\d{2}-\d{2})(?=\s|[.,]|$)`, 'i');
+const UNDATED_CONSTRAINT = new RegExp(String.raw`^(?:${REVIEW}|its (?:timing|start|finish)|the (?:timing|start|finish))\b.+\b(?:starts?|begins?|starts? on|begins? on|after|before|available|earliest|deadline|takes?|duration|depends?|awaits?|waits?|subject to|conditional)\b`, 'i');
+const SCHEDULE_EVIDENCE = /\b\d{4}-\d{1,2}-\d{1,2}\b|\b(?:start(?:s|ing)?|begin(?:s|ning)?|finish(?:es|ing)?|complete[sd]?|available|availability|due|deadline|duration|takes?|lasts?)\b[^.;!?]{0,80}\b(?:\d+|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|tomorrow|today|next|later|earlier)\b/i;
+const STEP_DURATION = /^(?:(.*?)\s+)?(?:takes?|lasts?|requires?|needs?|duration(?:\s+is|\s*[:=]))\s*(?:at least\s+)?(\d+)\s+(?:(business|working|calendar)\s+)?days?(?:\s+to\s+(?:complete|finish)(?:\s+the review)?)?\s*[.]?$/i;
+const stepKey = (step: string): string => step.trim().toLowerCase()
+  .replace(/\s+/g, ' ')
+  .replace(/^the /, '')
+  .replace(/^(security|legal|procurement) review$/, '$1');
+
+function stepDuration(clauses: string[], step: string, startClause: string, startLength: number): { days: number; business: boolean } | undefined {
+  const key = stepKey(step);
+  let duration: { days: number; business: boolean } | undefined;
+  for (const clause of clauses) {
+    const followsStart = clause === startClause;
+    const statement = followsStart ? clause.slice(startLength).replace(/^\s*,?\s*(?:and\s+)?/i, '') : clause;
+    const match = statement.match(STEP_DURATION);
+    if (!match || (match[1] ? stepKey(match[1]) !== key : !followsStart)) continue;
+    const days = Number(match[2]);
+    const business = /business|working/i.test(match[3] ?? '');
+    if (!Number.isSafeInteger(days) || (duration && (duration.days !== days || duration.business !== business))) return undefined;
+    duration = { days, business };
+  }
+  return duration;
+}
+
+function earliestCompletion(start: Date, days: number, business: boolean): string | null {
+  const firstDay = business ? onOrAfterWorkday(start) : start;
+  const calendarDays = business ? Math.floor(days / 5) * 7 : days;
+  const date = new Date(firstDay.getTime() + calendarDays * 86400000);
+  const end = business ? addWorkdays(date, days % 5) : date;
+  return Number.isFinite(end.getTime()) && end.getUTCFullYear() <= 9999 ? isoDate(end) : null;
+}
+
 // Explicit availability and review durations outrank illustrative phase spacing.
-function constrainedPlan(deal: string, target: string, notes: string, requirement: string, blockers: string): string | null {
+function constrainedPlan(deal: string, requestedClose: string, workingClose: string, notes: string, requirement: string, blockers: string): string | null {
   const clauses = `${notes}; ${requirement}; ${blockers}`.replace(/\\([.!?])/g, '$1').split(/[;\n]|(?<=[.!?])\s+/).map(x => x.trim()).filter(Boolean);
   const constraints: Array<{step: string; date: string; days: number | null; business: boolean; end: string | null; note: string}> = [];
   for (const clause of clauses) {
-    const match = clause.match(/^(.*?)\b(?:(?:cannot|can not|can't|must not|will not|won't)\s+(?:start|begin)\s+before|(?:starts?|begins?)\s+(?:no earlier than|on or after)|(?:earliest\s+(?:start(?:\s+date)?|availability)(?:\s+is)?\s*[:=]?)|not\s+before|available\s+from)\s*(\d{4}-\d{2}-\d{2})\b/i);
+    const match = clause.match(EARLIEST_START);
     if (!match) continue;
+    const remainder = clause.slice(match[0].length).replace(/^\s*,?\s*(?:and\s+)?/i, '');
+    if (remainder && remainder !== '.' && !STEP_DURATION.test(remainder)) continue;
     const start = new Date(match[2] + 'T00:00:00Z');
     if (!Number.isFinite(start.getTime()) || isoDate(start) !== match[2]) continue;
     const step = match[1].trim().replace(/[:,]$/, '') || 'Buyer step';
-    const key = step.toLowerCase().split(/\s+/).filter(w => w.length > 3 && !['review','process','step','buyer'].includes(w))[0];
-    const duration = clauses.find(c => (!key || c.toLowerCase().includes(key)) && /\b\d+\s+(?:(?:business|working|calendar)\s+)?days?\b/i.test(c));
-    const dm = duration?.match(/\b(\d+)\s+(?:(business|working|calendar)\s+)?days?\b/i);
-    const days = dm ? Number(dm[1]) : null, business = !!dm && /business|working/i.test(dm[2] || '');
-    const end = days === null ? null : business ? isoDate(addWorkdays(onOrAfterWorkday(start), days)) : isoDate(new Date(start.getTime() + days * 86400000));
+    const duration = stepDuration(clauses, step, clause, match[0].length);
+    const days = duration?.days ?? null;
+    const business = duration?.business ?? false;
+    const end = days === null ? null : earliestCompletion(start, days, business);
     constraints.push({step,date:match[2],days,business,end,note:clause});
   }
-  const unresolvedTiming = clauses.filter(clause =>
-    /\b(?:starts?|begins?|available|availability|cannot start|can't start|can not start)\b.{0,35}\b(?:after|before|from|on|until)\s+(?:(?:\d{1,4}[-/ ]|(?:next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|week|month|january|february|march|april|may|june|july|august|september|october|november|december)))/i.test(clause)
-    && !constraints.some(c => c.note === clause));
+  const unresolvedTiming = clauses.filter(clause => {
+    if (constraints.some(c => c.note === clause)) return false;
+    if (!SCHEDULE_EVIDENCE.test(clause) && !UNDATED_CONSTRAINT.test(clause)) return false;
+    const duration = clause.match(STEP_DURATION);
+    return !duration?.[1] || !constraints.some(c => stepKey(c.step) === stepKey(duration[1]));
+  });
+  const closeDates = requestedClose === workingClose
+    ? `Requested close: ${requestedClose}.`
+    : `Requested close: ${requestedClose}.\n\nProposed working close: ${workingClose}. The requested close falls on a weekend.`;
+  const lateStep = constraints.find(c => (c.end || c.date) > workingClose);
+  let lateReason = '';
+  if (lateStep) {
+    const timing = lateStep.date > workingClose
+      ? `${lateStep.step} cannot start before ${lateStep.date}`
+      : `${lateStep.step} cannot finish before ${lateStep.end}`;
+    lateReason = `${timing}, after the working close on ${workingClose}. That close is not feasible. Agree a later working close or confirm a change with the review owner.`;
+  }
+  const unresolvedReason = 'Close feasibility is not established. MISSING: an unconditional full start date and a confirmed review duration for each unresolved constraint.';
   if (unresolvedTiming.length) return `# Mutual Action Plan: ${deal}
 
 ## Schedule held for the buyer's constraints
-Requested close: ${target}. The buyer supplied timing that this tool cannot safely turn into a complete date. Confirm the year, earliest start and duration with the review owner before assigning milestones. No close feasibility or review completion date is established.
+${closeDates} The buyer supplied timing that this tool cannot safely turn into a complete date. Confirm the year, earliest start and duration with the review owner before assigning milestones. ${unresolvedReason}
 
 Timing supplied, preserved in your words:
 ${unresolvedTiming.map(c => `- ${quoted(c)}.`).join('\n')}
-${constraints.length ? `\nOther dated constraints supplied:\n${constraints.map(c => `- ${c.step}: no earlier than ${c.date}; ${c.end ? `earliest completion ${c.end}` : 'completion not established without a duration'}.`).join('\n')}\n` : ''}
+${constraints.length ? `\nOther dated constraints supplied:\n${constraints.map(c => `- ${c.step}: no earlier than ${c.date}; ${c.end ? `earliest completion ${c.end}` : 'duration and earliest completion are MISSING'}.`).join('\n')}\n` : ''}
 ## Buyer process and evidence
 ${notes ? `Process supplied: ${quoted(notes)}.` : 'No process supplied.'}
 ${requirement ? `Requirements supplied: ${quoted(requirement)}.` : 'No requirements supplied.'}
@@ -80,15 +134,20 @@ ${blockers ? `Blockers supplied: ${quoted(blockers)}.` : 'No additional blockers
 
 No step is instructed to start now when the buyer has supplied a later or unresolved availability date. This is a constraint review, not an approved schedule.`;
   if (!constraints.length) return null;
-  const impossible = constraints.some(c => (c.end || c.date) > target);
+  const missingDuration = constraints.find(c => c.days === null);
+  const reason = lateReason || (missingDuration
+    ? `Close feasibility is not established because the duration for ${missingDuration.step} is MISSING. Confirm it with the review owner.`
+    : 'Close feasibility is not established until the buyer agrees the dependencies and verifies the dates with the review owners.');
   return `# Mutual Action Plan: ${deal}
 
 ## Schedule held for the buyer's constraints
-Requested close: ${target}. ${impossible ? 'This close date is not feasible under the stated earliest start and minimum duration. Move the close or agree a real change to the constraint with its owner.' : 'The dated constraints are recorded below. The close remains unconfirmed until the buyer agrees the remaining durations and dependencies.'}
+${closeDates}
+
+${reason}
 
 | Buyer step | Earliest start supplied | Duration supplied | Earliest completion, not a committed due date |
 |---|---|---|---|
-${constraints.map(c => `| ${c.step} | ${c.date} | ${c.days === null ? 'Not supplied' : `${c.days} ${c.business ? 'business' : 'calendar'} days`} | ${c.end || 'Not established without a duration'} |`).join('\n')}
+${constraints.map(c => `| ${c.step} | ${c.date} | ${c.days === null ? 'MISSING' : `${c.days} ${c.business ? 'business' : 'calendar'} days`} | ${c.end || 'MISSING'} |`).join('\n')}
 
 Business days mean Monday to Friday and exclude the start day. Holidays were not supplied and can move completion later. A supplied earliest start is a lower bound, not an appointment.
 
@@ -101,7 +160,7 @@ ${blockers ? `Blockers supplied: ${quoted(blockers)}.` : 'No additional blockers
 1. The account executive confirms the dates, durations and named owner of each constrained step with the buyer before circulating a committed plan.
 2. The buyer's review owner starts no earlier than the supplied availability date and confirms the finish date after checking holidays and capacity.
 3. The account executive and buyer sequence legal, procurement and signature after their stated prerequisites. No downstream completion date is invented while a duration or approval is missing.
-4. The economic buyer agrees a revised close if the minimum completion is later than the requested close. Record that decision before making a promise.
+4. The economic buyer agrees a revised working close if a required step cannot start or finish by the working date. Record that decision before making a promise.
 
 No step is instructed to start now when the buyer has stated a later earliest start. This is a constraint review, not an approved schedule.`;
 }
@@ -120,14 +179,16 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
   const blockersIn = str('blockers');
   const solutionIn = str('your_solution');
 
-  const closeInput = targetCloseDate ? new Date(targetCloseDate) : new Date(Date.now() + 60 * 24 * 60 * 60 * 1000);
-  if (isNaN(closeInput.getTime())) return `target close date "${targetCloseDate}" is not a date this tool can read. Use the format YYYY-MM-DD, for example 2026-12-15.`;
-  const ctx = reframeSector(d.readContext(undefined, { seller: [solutionIn || 'the solution'], context: [reqIn, evalIn, blockersIn, dealName], role: [champion, economic] }), solutionIn);
-  const constraintReview = constrainedPlan(dealName, targetCloseDate, stepsIn, reqIn, blockersIn);
-  if (constraintReview) return constraintReview.replace('\n\n', `\n\n${ctx.line}\n\n`);
   const today = new Date();
-  // whole calendar days between the two dates (the time of day is ignored: 2026-10-09 to 2026-12-15 is 67 days at any hour)
-  const daysUntilClose = Math.round((Date.UTC(closeInput.getUTCFullYear(), closeInput.getUTCMonth(), closeInput.getUTCDate()) - Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate())) / (24 * 60 * 60 * 1000));
+  const closeInput = targetCloseDate ? new Date(targetCloseDate) : new Date(today.getTime() + 60 * 24 * 60 * 60 * 1000);
+  if (isNaN(closeInput.getTime())) return `target close date "${targetCloseDate}" is not a date this tool can read. Use the format YYYY-MM-DD, for example 2026-12-15.`;
+  const close = onOrBeforeWorkday(closeInput);
+  const closeDate = isoDate(close);
+  const requestedClose = isoDate(closeInput);
+  const ctx = reframeSector(d.readContext(undefined, { seller: [solutionIn || 'the solution'], context: [reqIn, evalIn, blockersIn, dealName], role: [champion, economic] }), solutionIn);
+  const constraintReview = constrainedPlan(dealName, requestedClose, closeDate, stepsIn, reqIn, blockersIn);
+  if (constraintReview) return constraintReview.replace('\n\n', `\n\n${ctx.line}\n\n`);
+  const daysUntilClose = (Date.parse(closeDate) - Date.parse(isoDate(today))) / 86400000;
 
   const industryWords = cleanIndustry(industryFromTitle(dealName));
   const v = ctx.v;
@@ -165,8 +226,7 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
 
   // ---- the calendar, in working days (unchanged) ----
   const start = onOrAfterWorkday(today);
-  const close = onOrBeforeWorkday(closeInput);
-  const closeNote = isoDate(close) !== isoDate(closeInput) ? ` (${isoDate(closeInput)} is a ${weekdayName(closeInput)}; the plan closes on ${weekdayName(close)} ${isoDate(close)})` : '';
+  const closeNote = closeDate !== requestedClose ? ' The requested date falls on a weekend, so the schedule uses the preceding working day.' : '';
   const N = Math.max(workdaysBetween(start, close), 0);
   const from = Math.max(ownerLed && ['negotiation', 'procurement'].includes(currentStage) ? STAGE_ORDER.indexOf('proposal') : STAGE_ORDER.indexOf(currentStage), 0);
   const phaseStages = STAGE_ORDER.slice(from).filter((x) => !(ownerLed && (x === 'negotiation' || x === 'procurement')));
@@ -238,10 +298,10 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
   // A plain comma list of short steps ("Pilot, security review, procurement") is a list too, whatever the case of each step
   // (host review 28 Oct 2026: the shared reader keeps a comma list as one item unless every item starts with a capital).
   const commaSteps = !/[;\n]/.test(stepsIn) && /,/.test(stepsIn) && stepsIn.split(',').every((x) => { const w = x.trim().replace(/^and\s+/i, '').split(/\s+/); return w[0] !== '' && w.length <= 4; });
-  const processSteps = d.splitItems(commaSteps ? stepsIn.replace(/,\s*(?:and\s+)?/g, ';') : stepsIn).map(stripEnd);
-  const placeStep = (s: string): { stage: string; who: Who } => {
-    const t = s.toLowerCase();
-    if (/\b(?:signature|signing|sign(?:ed)? contract|contract sign(?:ed|ing)|execute (?:the )?contract)\b/.test(t)) return { stage: 'close', who: 'eb' };
+  const buyerSteps = scheduleBuyerSteps(d.splitItems(commaSteps ? stepsIn.replace(/,\s*(?:and\s+)?/g, ';') : stepsIn).map(stripEnd).filter(Boolean));
+  const placeStep = (step: BuyerStep): { stage: string; who: Who } => {
+    if (step.kind === 'signature') return { stage: 'close', who: 'eb' };
+    const t = step.name.toLowerCase();
     if (/security|questionnaire|vendor (?:risk )?assessment|risk assessment|due diligence|penetration|infosec/.test(t)) return { stage: 'evaluation', who: 'security' };
     if (/legal|contract|redline|data processing|dpa|terms|nda|msa/.test(t)) return { stage: 'negotiation', who: 'proc' };
     if (/procure|purchase order|\bpo\b|vendor (?:registration|onboarding|master)|payment|invoice|supplier/.test(t)) return { stage: 'procurement', who: 'proc' };
@@ -249,9 +309,20 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
     if (/approv|board|committee|sign|steering/.test(t)) return { stage: 'negotiation', who: 'eb' };
     return { stage: 'evaluation', who: 'eval' };
   };
-  const firstStageAtOrAfter = (stage: string): string => { if (stage === 'close') return 'close'; const i = STAGE_ORDER.indexOf(stage); const j = Math.max(i, from); return STAGE_ORDER[j] || STAGE_ORDER[from]; };
   const processBy: Record<string, Step[]> = {};
-  for (const s of processSteps) { const p = placeStep(s); const stage = firstStageAtOrAfter(p.stage); (processBy[stage] ||= []).push({ m: `Buyer's process step, in your words: ${s}`, who: p.who }); }
+  const buyerPhases = new Map<BuyerStep, number>();
+  const beforeTrial = new Set<BuyerStep>();
+  for (const step of [...buyerSteps].reverse()) {
+    if (step.kind === 'test' || beforeTrial.has(step)) {
+      for (const prerequisite of step.prerequisites) beforeTrial.add(prerequisite);
+    }
+  }
+  for (const step of buyerSteps) {
+    const placement = placeStep(step);
+    const phase = Math.max(from, PHASE_ORDER.indexOf(placement.stage), ...step.prerequisites.map(dep => buyerPhases.get(dep)!));
+    buyerPhases.set(step, phase);
+    (processBy[PHASE_ORDER[phase]] ||= []).push({ m: `Buyer's process step, in your words: ${step.name}`, who: placement.who, buyerStep: step });
+  }
   const securityCovered = (processBy.evaluation || []).some((s) => s.who === 'security');
 
   // ---- blockers ----
@@ -333,7 +404,13 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
   const ownerDecide: Step = { m: `Go through the trial with ${champRef} against what was agreed, and decide`, who: 'both' };
   const critSteps: Step[] = criteria.slice(0, 3).map((c) => ({ m: `Test the buyer's criterion ${quoted(c)}: ${lowerStart(testFor(c))}`, who: 'eval' as Who, owner: evaluatorFor(c) }));
   const claimStep: Step[] = claims.length && !criteria.length ? [{ m: `Agree which of the seller's claims the buyer wants tested on its own data (${joinList(claims.slice(0, 2).map((c) => quoted(c.text)))}${claims.length > 2 ? ' and the others' : ''}), and the pass mark for each`, who: 'both' }] : [];
-  const evalSteps: Step[] = [...(ownerLed ? ownerEval : baseEval), ...claimStep, ...critSteps, ...(processBy.evaluation || [])];
+  const processEvaluation = processBy.evaluation || [];
+  const evalSteps: Step[] = [
+    ...processEvaluation.filter(s => beforeTrial.has(s.buyerStep!)),
+    ...(ownerLed ? ownerEval : baseEval),
+    ...claimStep, ...critSteps,
+    ...processEvaluation.filter(s => !beforeTrial.has(s.buyerStep!)),
+  ];
   if (!ownerLed && !securityCovered && !evalSteps.some((s) => /security|compliance|risk/i.test(s.m))) evalSteps.push({ m: 'Security and compliance review of the vendor and its data handling', who: 'security' });
   if (buyerCtx?.id === 'financial') evalSteps.push({ m: 'Complete the third party risk assessment and the information security questionnaire the buyer requires of a new vendor', who: 'risk' });
   if (ownerLed) evalSteps.push(ownerDecide);
@@ -455,19 +532,24 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
   const aimOf = (stage: string): string => (ownerLed && OWNER_AIM[stage]) || STAGE_AIM[stage];
   const phaseBlock = (ph: (typeof bounds)[number], n: number): string => {
     const steps = stepsFor[ph.stage] || [];
-    const rows = steps.map((s, i) => `| ${i + 1} | ${s.m} | ${s.owner ?? whoName(s.who)} | ${dateIn(ph, i, steps.length)} | Pending |`);
+    const rows = steps.map((s, i) => `| ${i + 1} | ${s.m} | ${s.owner ?? whoName(s.who)} | ${ph.stage === 'close' ? closeDate : dateIn(ph, i, steps.length)} | Pending |`);
     const heading = `### Phase ${n}: ${ph.name}${n === 1 ? ', the current stage' : ''} (${isoDate(ph.a)} to ${isoDate(ph.b)})`;
     const extra = ph.stage === 'evaluation' && v ? `\n**How this sector buys:** ${v.salesMotion}\n` : '';
     const window = ph.stage === 'evaluation' && ph.len > 0 && ph.len < 8 ? `\nThe evaluation has only ${ph.len} working day${ph.len === 1 ? '' : 's'}, so the test as written (${lowerStart(mw.proof)}) will not fit. Shorten it to one case, or move the close date.\n` : '';
     return `${heading}\n\n${aimOf(ph.stage)}\n\n| # | Milestone | Owner | Due Date | Status |\n|---|-----------|-------|----------|--------|\n${rows.join('\n')}\n${window}${extra}`;
   };
   const tight = N < 10 ? `\n*Only ${N} working day${N === 1 ? '' : 's'} remain before the close date, so the phases are short and several steps must run in parallel. Check that the close date is realistic.*\n` : '';
+  const orderedProcessSteps = bounds.flatMap(ph => (stepsFor[ph.stage] || []).flatMap(step => step.buyerStep ? [step.buyerStep] : []));
+  const firstBuyerStep = orderedProcessSteps[0]?.name;
 
   // ---- assemble ----
   const out: string[] = [];
   out.push(`# Mutual Action Plan: ${dealName}`);
   const stageText = currentStage.replace(/_/g, ' ');
-  out.push(`## Overview\n\nThis plan takes the deal ${quoted(dealName)} from the ${stageText} stage to a signed contract on ${isoDate(closeInput)}${closeNote}: ${N} working days from ${isoDate(start)}, ${daysUntilClose} calendar days.${solutionIn ? (brief.short ? ` The seller is offering ${P}${brief.kind ? `, which ${describeWith(cleanBrief(brief))}` : ''}${model && statedModel ? `, bought as ${mw.priced}` : ''}.` : ` The seller is offering what it describes in its own words as ${sellerWords(brief)}${model && statedModel ? `, bought as ${mw.priced}` : ''}.`) : ''}${industryWords ? ` The buyer works in ${lowerStart(industryWords)}, read from the deal name.` : ''}${buyerCtx ? ` ${buyerCtx.reviews} ${buyerCtx.buying}` : ''}\n\n${ctxLine}${ownerLed ? `\n\nThe champion you named is the owner, so this plan treats the owner as the one who decides and signs: there is no procurement, legal or vendor registration phase, and the people who use the product try it on a real working day.` : ''}${tight}`);
+  out.push(`## Overview\n\nThis plan takes the deal ${quoted(dealName)} from the ${stageText} stage to a signed contract on ${closeDate}: ${N} working days from ${isoDate(start)}, ${daysUntilClose} calendar days.${closeNote}${solutionIn ? (brief.short ? ` The seller is offering ${P}${brief.kind ? `, which ${describeWith(cleanBrief(brief))}` : ''}${model && statedModel ? `, bought as ${mw.priced}` : ''}.` : ` The seller is offering what it describes in its own words as ${sellerWords(brief)}${model && statedModel ? `, bought as ${mw.priced}` : ''}.`) : ''}${industryWords ? ` The buyer works in ${lowerStart(industryWords)}, read from the deal name.` : ''}${buyerCtx ? ` ${buyerCtx.reviews} ${buyerCtx.buying}` : ''}\n\n${ctxLine}${ownerLed ? `\n\nThe champion you named is the owner, so this plan treats the owner as the one who decides and signs: there is no procurement, legal or vendor registration phase, and the people who use the product try it on a real working day.` : ''}${tight}`);
+  if (targetCloseDate && daysUntilClose > 0 && orderedProcessSteps.length) {
+    out.push(renderScheduleRisk(closeDate, daysUntilClose, orderedProcessSteps));
+  }
 
   const people: string[] = [];
   if (champion) people.push(ownerLed && !economic ? `| **Owner, champion and decision maker** | ${champion} | Decides and signs, keeps the plan alive on the buyer's side and answers the open questions with us |` : `| **Champion** | ${champion} | Keeps the plan alive on the buyer's side, gathers the evaluators and answers the open questions with us |`);
@@ -499,7 +581,7 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
   if (v && !criteria.length) crit.push(`What this sector measures: ${v.metrics.join(', ')}.`);
   out.push(crit.join('\n\n'));
 
-  out.push(`## Mutual Action Plan Timeline\n${processSteps.length ? `\nThe buyer's own process, as you gave it: ${joinList(processSteps.map(quoted))}. Each step is placed as a milestone below.\n` : ''}\n${bounds.map((ph, i) => phaseBlock(ph, i + 1)).join('\n---\n\n')}`);
+  out.push(`## Mutual Action Plan Timeline\n${orderedProcessSteps.length ? `\nProposed order for the buyer's steps: ${orderedProcessSteps.map(step => quoted(step.name)).join(', then ')}. Confirm the sequence with the buyer.\n` : ''}\n${bounds.map((ph, i) => phaseBlock(ph, i + 1)).join('\n---\n\n')}`);
 
   const risks: string[] = ['## Risks & Blockers'];
   if (blockerAnswers.length) {
@@ -512,8 +594,7 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
     risks.push(`### What each blocker adds to the plan\n\nEach blocker is read against a fixed list of blocker types. The type decides the milestone added to the timeline, its owner and the risk under What can move the close date. Blockers of one type share a milestone. A blocker that fits no type gets a step to resolve it and a question about who owns it.\n\n| Read as | Blocker | Why this type | Milestone added in |\n|---------|---------|---------------|--------------------|\n${blockerPlan.map((x) => `| ${x.type ? upperFirst(x.type.label) : 'No type matched'} | ${x.items.map((b) => b.replace(/\|/g, '/')).join('; ')} | ${x.type ? upperFirst(x.type.reason) : 'No type in the fixed list matches it'} | ${phaseName(x.stage)} |`).join('\n')}`);
   }
   const riskList: string[] = [];
-  const longest = (processBy.evaluation || [])[0] || (processBy.negotiation || [])[0];
-  riskList.push(`The calendar: ${N} working days for ${bounds.length - 1} stage${bounds.length === 2 ? '' : 's'}${longest ? `, and the buyer's own step "${longest.m.replace("Buyer's process step, in your words: ", '')}" is not under your control: start it in the first week` : ', with the reviews running beside the evaluation, not after it'}.`);
+  riskList.push(`The calendar: ${N} working days for ${bounds.length - 1} stage${bounds.length === 2 ? '' : 's'}${firstBuyerStep ? `. Confirm the start of ${quoted(firstBuyerStep)} with the buyer` : ', with the reviews running beside the evaluation, not after it'}.`);
   riskList.push(`Losing the champion: if the champion leaves or is moved, ${evaluators[0] ? evaluators[0].title : economic ? ebName : 'the next person on the buyer\'s side'} must already know the plan; keep them in the weekly loop.`);
   riskList.push(`The evaluation shows a gap: agree the pass mark for each criterion before the test starts${criteria.length ? ` (the ${criteria.length} above)` : ''}, so a gap is a finding and not a surprise.`);
   for (const x of blockerPlan) riskList.push(x.risk);
@@ -534,7 +615,7 @@ export function buildMutualActionPlan(args: Record<string, unknown>, d: Deps): s
 | High | ${champion ? `Confirm the dates and owners in this plan with ${champion}` : 'Find and confirm the champion'} | AE | ${isoDate(addWorkdays(start, 1))} |
 | High | ${economic ? `Book a meeting with ${economic} for the first phase gate` : 'Find out who signs, and ask for that person by name'} | AE | ${isoDate(addWorkdays(start, 2))} |
 | Medium | ${champion ? `Send this plan to ${champion} to edit` : 'Share this plan with your main buyer contact'} | AE | ${isoDate(start)} |
-| Medium | ${processSteps.length ? `Start ${quoted(processSteps[0])} now` : 'Ask which buyer step takes longest and start it now'} | Both | ${isoDate(addWorkdays(start, 3))} |
+| Medium | ${firstBuyerStep ? `Confirm when ${quoted(firstBuyerStep)} can start` : 'Ask which buyer step takes longest and start it now'} | Both | ${isoDate(addWorkdays(start, 3))} |
 
 This only works as a mutual plan once the buyer has corrected the dates and the owners; update it as things change.`);
 

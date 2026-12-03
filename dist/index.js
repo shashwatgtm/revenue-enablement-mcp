@@ -10,6 +10,7 @@ const echo_layer_ts_1 = require("./echo-layer.js");
 const pricing_lines_ts_1 = require("./pricing-lines.js");
 const region_adapter_ts_1 = require("./region-adapter.js");
 const price_comparison_ts_1 = require("./price-comparison.js");
+const deal_currency_ts_1 = require("./deal-currency.js");
 const verticals_ts_1 = require("./verticals.js");
 const software_policy_ts_1 = require("./software-policy.js");
 const roi_scope_ts_1 = require("./roi-scope.js");
@@ -312,7 +313,12 @@ const tools = {
                 deal_value: {
                     type: 'number',
                     minimum: 0,
-                    description: "Deal value in dollars. Format is a JSON number. For example, 12."
+                    description: "Deal value in the supplied currency, in ordinary units (for example 45000000 for INR 4.5 crore). Format is a JSON number."
+                },
+                currency: {
+                    type: 'string',
+                    enum: [...deal_currency_ts_1.DEAL_CURRENCIES],
+                    description: 'Optional deal currency. Otherwise read from the deal name or text; if none is supplied, the amount is labelled currency not supplied.'
                 },
                 deal_stage: {
                     type: 'string',
@@ -1097,7 +1103,7 @@ function executeAccountPlanBuilder(args) {
 // Tool 2: Deal Strategy Coach
 function executeDealStrategyCoach(args) {
     const dealName = args.deal_name || 'Deal';
-    const dealValue = args.deal_value || 0;
+    const dealValue = typeof args.deal_value === 'number' ? (0, deal_currency_ts_1.dealMoney)(args.deal_value, args) : undefined;
     const dealStage = args.deal_stage || 'discovery';
     const daysInStage = args.days_in_stage || 0;
     const championStatus = args.champion_status || 'no_champion';
@@ -1455,7 +1461,7 @@ ${sectorNotes(dealCtx.v)}
 | Metric | Value |
 |--------|-------|
 | **Deal Name** | ${dealName} |
-| **Deal Value** | ${hasValue(args.deal_value) ? money(dealValue) : NOT_SUPPLIED} |
+| **Deal Value** | ${dealValue ?? 'MISSING'} |
 | **Current Stage** | ${dealStage.charAt(0).toUpperCase() + dealStage.slice(1)} |
 | **Days in Stage** | ${hasValue(args.days_in_stage) ? daysInStage : NOT_SUPPLIED} |
 | **Target Close** | ${closeDate || 'Not set'} |
@@ -1471,7 +1477,7 @@ ${healthFactors.map(f => `- ${f}`).join('\n')}
 ### The shape of this deal
 
 ${[
-        `- **Stage:** ${dealStage}${hasValue(args.days_in_stage) ? `, ${daysInStage} days in this stage` : ''}${hasValue(args.deal_value) ? `, worth ${money(dealValue)}` : ''}.`,
+        `- **Stage:** ${dealStage}${hasValue(args.days_in_stage) ? `, ${daysInStage} days in this stage` : ''}${dealValue ? `, worth ${dealValue}` : ''}.`,
         `- **Champion:** ${championStatus === 'no_champion' ? 'none yet. Finding one comes before anything else.' : championStatus === 'potential_champion' ? 'a potential champion. Test them: do they have access to the buyer and a reason to push?' : championStatus === 'confirmed_champion' ? 'confirmed. Give them the material to sell internally.' : 'several contacts engaged (multi-threaded). Keep each one informed.'}`,
         `- **Economic buyer:** ${economicBuyer ? economicBuyer : `unknown.${dealCtx.v ? ` In ${dealCtx.v.name}, ${lowerFirstIfCommon(dealCtx.v.committee.split(';')[0])}.` : ''}`}`,
         compItems.length ? `- **Competition:** ${compItems.length} named (${(0, dealtext_ts_1.joinList)(compItems.map((c) => (0, dealtext_ts_1.clip)(c, 60)))}). Each is a row in the competitive table below.` : '- **Competition:** none named. Ask what they do today, including doing it by hand.',

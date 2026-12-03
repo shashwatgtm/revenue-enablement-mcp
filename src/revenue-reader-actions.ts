@@ -1,5 +1,5 @@
 import { splitNotes, readPains, productName } from './rw-kit.ts';
-import { solutionBrief } from './dealtext.ts';
+import { isoDate, onOrBeforeWorkday, solutionBrief } from './dealtext.ts';
 type Input = Record<string, unknown>;
 type Reading = {meaning: string; evidence: string; roles: string[]};
 // Inputs have already crossed the shared escaping boundary. Do not cut an escape.
@@ -78,7 +78,9 @@ export function revenueReading(name: string, a: Input, result: string): Reading 
  }
 
  if(name==='mutual_action_plan_generator'){
-  const deal=label(a.deal_name,'this deal'),date=label(a.target_close_date,'the proposed close date'),buyer=label(a.economic_buyer,'the unconfirmed approver'),procurement=label(a.procurement_contact,'the procurement owner to identify'),technical=label(a.technical_evaluators,'the technical owner to identify'),requirements=typeof a.known_requirements==='string' && /;|\n/.test(a.known_requirements) ? 'each supplied requirement, tested separately' : label(a.known_requirements,'the supplied acceptance requirement'),blockers=label(a.blockers,'the unresolved dependencies');
+  const closeInput = new Date(label(a.target_close_date, ''));
+  const date = Number.isFinite(closeInput.getTime()) ? isoDate(onOrBeforeWorkday(closeInput)) : 'the proposed close date';
+  const deal=label(a.deal_name,'this deal'),buyer=label(a.economic_buyer,'the unconfirmed approver'),procurement=label(a.procurement_contact,'the procurement owner to identify'),technical=label(a.technical_evaluators,'the technical owner to identify'),requirements=typeof a.known_requirements==='string' && /;|\n/.test(a.known_requirements) ? 'each supplied requirement, tested separately' : label(a.known_requirements,'the supplied acceptance requirement'),blockers=label(a.blockers,'the unresolved dependencies');
   return {meaning:`This is a proposed dependency sequence for ${deal}, not a commitment to close on ${date}. Agree the acceptance, review and signature owners before accepting the dates.`,evidence:`a dependency finishes later, the buyer cannot attend, the acceptance test fails, or the budget and signature authority remain unresolved`,roles:[
    `Founder: have the buyer confirm "${requirements}" before accepting the first milestone for ${deal}; record what would fail acceptance.`,
    `CEO: resolve "${blockers}" with ${buyer} before approving resources against ${date}; keep the close date proposed while budget or capacity is unconfirmed.`,

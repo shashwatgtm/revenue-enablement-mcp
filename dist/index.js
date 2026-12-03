@@ -2437,7 +2437,7 @@ If budget genuinely isn't available:
 
 ## Situation: ${priceDirection === 'higher' ? 'Competitor quote is higher' : priceDirection === 'lower' ? 'Competitor has lower price' : 'Price direction is not clear'}
 
-${competitorPrice ? `**Competitor Price:** ${competitorPrice}${comparison.percent !== null ? ` (a gap of ${comparison.percent}% in the stated price comparison${comparison.annualGap !== null ? `: on your explicitly stated annual ${dealValueText} quote that is ${money(comparison.annualGap)} a year` : '; no annual money gap calculated'})` : ''}` : 'MISSING: competitor price. No competitor price was given for the current deal.'}
+${competitorPrice ? `**Competitor Price:** ${competitorPrice}${comparison.percent !== null ? ` (a gap of ${comparison.percent}% in the stated price comparison${comparison.annualGap !== null ? `: on your explicitly stated annual ${dealValueText} quote that is ${money(comparison.annualGap)} a year` : '; no annual money gap calculated'})` : ''}` : 'MISSING: competitor price. No competitor price was given for the current deal. Ask the buyer for the current written rival quote.'}
 
 Confirm the same scope, units, period and exclusions in both written quotes. Operational percentages, component fees and an unspecified deal period do not establish an annual price gap.
 

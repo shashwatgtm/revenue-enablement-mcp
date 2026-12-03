@@ -200,6 +200,118 @@ const withdrawalCases = [
     yearOneInvestment: '$36,850',
     // The quote still supports $850. Annual price $36,000 plus $850 gives $36,850.
   },
+  {
+    name: 'confirmation of cancellation invalidates the approved order form',
+    knownMetrics: 'The approved order form lists an implementation fee of USD 1,275. Procurement confirmed the cancellation of that order form.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The cancelled order form cannot establish $1,275. The $36,000 recurring price alone leaves the first year unknown.
+  },
+  {
+    name: 'a later notice of revocation invalidates the priced quote',
+    knownMetrics: 'The signed quote lists a one-time implementation fee of USD 412.50. The project schedule is unchanged. Finance verified the revocation of the signed quote.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The schedule adds no price evidence. Revocation removes $412.50 and leaves the first-year total unknown.
+  },
+  {
+    name: 'the cancellation of a confirmed zero still leaves the implementation cost missing',
+    knownMetrics: 'The implementation cost is USD 0 under the approved order form. Cancellation of that order form was confirmed.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // A cancelled form cannot confirm that implementation is free. The first year cannot be set to $36,000.
+  },
+  {
+    name: 'a denied cancellation leaves the order form in force',
+    knownMetrics: 'The approved order form lists an implementation fee of USD 125. Procurement found no cancellation of that order form.',
+    yearOneImplementation: '$125',
+    yearOneInvestment: '$36,125',
+    // The denial leaves $125 in the approved form. Annual price $36,000 plus $125 is $36,125.
+  },
+  {
+    name: 'a withdrawn, priced earlier quote does not mask the current signed fee',
+    knownMetrics: 'The previous signed quote lists an implementation cost of USD 1,250 and was withdrawn. The current signed quote lists an implementation fee of USD 950.',
+    yearOneImplementation: '$950',
+    yearOneInvestment: '$36,950',
+    // The old $1,250 has been withdrawn. The current $950 plus the annual $36,000 gives $36,950.
+  },
+  {
+    name: 'one sentence can supply distinct superseded and replacement fees',
+    knownMetrics: 'The older accepted quote lists an implementation cost of USD 850 and was superseded, but the replacement signed quote lists an implementation fee of USD 675.50.',
+    yearOneImplementation: '$675.50',
+    yearOneInvestment: '$36,675.50',
+    // The old $850 is superseded. The replacement $675.50 plus the annual $36,000 gives $36,675.50.
+  },
+  {
+    name: 'an explicitly free current quote still counts beside a withdrawn older fee',
+    knownMetrics: 'Last quarter’s approved order form lists an implementation fee of USD 515 and was revoked; the current signed quote lists an implementation fee of USD 0.',
+    yearOneImplementation: '$0',
+    yearOneInvestment: '$36,000',
+    // The former $515 is revoked. The current confirmed zero plus the annual $36,000 gives $36,000.
+  },
+  {
+    name: 'a replacement quote must itself remain valid',
+    knownMetrics: 'The old approved quote lists an implementation cost of USD 700 and was withdrawn. The current approved order form lists an implementation fee of USD 300. Finance confirmed the withdrawal of that order form.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The $700 and $300 both lack current evidence. Only the $36,000 recurring price remains.
+  },
+  {
+    name: 'a later priced historical quote does not revoke an earlier current fee',
+    knownMetrics: 'The current signed quote lists an implementation fee of USD 300. The previous approved order form lists an implementation fee of USD 700 and was withdrawn.',
+    yearOneImplementation: '$300',
+    yearOneInvestment: '$36,300',
+    // The separate older form no longer supports $700. Current $300 plus $36,000 is $36,300.
+  },
+  {
+    name: 'a nominal cancellation can identify a separate older document',
+    knownMetrics: 'The current signed quote lists an implementation fee of USD 310. Procurement confirmed the cancellation of the previous approved order form.',
+    yearOneImplementation: '$310',
+    yearOneInvestment: '$36,310',
+    // The named older form is cancelled. Current $310 plus $36,000 is $36,310.
+  },
+  {
+    name: 'a separately labelled example does not replace a signed fee',
+    knownMetrics: 'The signed quote lists an implementation fee of USD 389. For planning only, an implementation cost of USD 2,000.',
+    yearOneImplementation: '$389',
+    yearOneInvestment: '$36,389',
+    // The approved $389 plus $36,000 is $36,389. The separately labelled $2,000 is an example.
+  },
+  {
+    name: 'an unexplained competing amount leaves the first year unresolved',
+    knownMetrics: 'The current signed quote lists an implementation fee of USD 389. Implementation fee: USD 400.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The two amounts disagree without a status for the $400 figure. Neither possible total is confirmed.
+  },
+  {
+    name: 'confirmation of the priced form’s cancellation also invalidates it',
+    knownMetrics: 'The approved order form lists an implementation fee of USD 450. Procurement confirmed that order form’s cancellation.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // Cancellation invalidates the $450 fee in that form. The recurring price does not establish the first-year total.
+  },
+  {
+    name: 'the order form’s cancellation policy does not revoke its fee',
+    knownMetrics: 'The approved order form lists an implementation fee of USD 450. Procurement reviewed that order form’s cancellation policy.',
+    yearOneImplementation: '$450',
+    yearOneInvestment: '$36,450',
+    // The policy review leaves the form in effect. Annual price $36,000 plus $450 is $36,450.
+  },
+  {
+    name: 'negation after a cancellation reference leaves the fee supported',
+    knownMetrics: 'The approved order form lists an implementation fee of USD 450. That order form’s cancellation was not confirmed.',
+    yearOneImplementation: '$450',
+    yearOneInvestment: '$36,450',
+    // The cancellation did not take effect. Annual price $36,000 plus the $450 form fee is $36,450.
+  },
+  {
+    name: 'later withdrawal in the priced sentence overrides the earlier approval',
+    knownMetrics: 'The approved order form lists an implementation fee of USD 450 and was subsequently withdrawn.',
+    yearOneImplementation: 'MISSING',
+    yearOneInvestment: 'MISSING',
+    // The withdrawal removes the only one-time fee evidence. The $36,000 annual price alone cannot support a total.
+  },
 ];
 
 for (const { name, knownMetrics, yearOneImplementation, yearOneInvestment } of withdrawalCases) {

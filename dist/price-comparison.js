@@ -21,16 +21,36 @@ const STALE_QUOTE = /\b(?:expired|lapsed|withdrawn|withdrew|rescinded|retracted|
 const HISTORICAL_QUOTE = /\b(?:last (?:week|month|quarter|year)|\d+ (?:days?|weeks?|months?|quarters?|years?) ago|(?:old|prior|previous|historical) (?:rival |competitor )?(?:quote|price|offer))\b/i;
 const QUOTE_ISSUE_YEAR = /\b(?:quoted|issued|dated|sent|received|quote|offer|price|rate)\b[^;\n]{0,100}?\b(?:in|on|from)\s+(?:(?:\d{1,2}\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{1,2},?)?\s+)?((?:19|20)\d{2})\b/i;
 const RECONFIRMED_QUOTE = /\b(?:(?:still|remains?) (?:valid|current|in effect|open)|(?:reconfirmed|extended|renewed) (?:it|the (?:quote|offer|price))|valid (?:until|through) \d{4}-\d{2}-\d{2})\b/i;
-const QUOTE_FOLLOW_UP = /^(?:(?:but|however|since then)\b[,]?\s*)?(?:it|(?:the|this|that|same|their) (?:quote|offer|price|amount|rate))\b/i;
-const QUOTE_ACTION = /\b(?:withdrew|withdrawn|rescinded|retracted|revoked|superseded|replaced|reconfirmed|extended|renewed)\s+(?:it|(?:the|this|that|their|its) (?:quote|offer|price|amount|rate))\b/i;
+const QUOTE_REFERENCE = String.raw `(?:it|(?:the|this|that|same|their|its)\s+(?:(?:rival(?:['’]s)?|competitor(?:['’]s)?|original|written|signed|quoted)\s+)*(?:quote|offer|price|amount|rate))`;
+const QUOTE_FOLLOW_UP = new RegExp(String.raw `^(?:(?:but|however|since then)\b[,]?\s*)?${QUOTE_REFERENCE}\b`, 'i');
+const ORIGINAL_QUOTE_REFERENCE = /\b(?:the|this|that|their|its)\s+(?:(?:rival|competitor)\s+)?original\s+(?:(?:written|signed)\s+)*(?:quote|offer|price|amount|rate)\b/i;
+const QUOTE_SUBJECT = String.raw `${QUOTE_REFERENCE}(?:\s+(?:for|on)\s+(?:this|the same|the current)\s+(?:deal|rollout|renewal|project|deployment|migration|term|contract))?`;
+const QUOTE_OBJECT = String.raw `${QUOTE_REFERENCE}\b(?![\s-]+(?:review|approval|discussion|meeting|call|presentation)\b)`;
+const QUOTE_ACTION = String.raw `\b(?:(?:withdrew|withdrawn|rescinded|retracted|revoked|superseded|replaced|reconfirmed|extended|renewed|cancel|void|invalidate|call off)\s+${QUOTE_OBJECT}|call\s+${QUOTE_OBJECT}\s+off)\b`;
+const CANCELLATION = String.raw `(?:cancel(?:led|ed)|voided|invalidated|called\s+off)`;
+const VALIDITY_LINK = String.raw `(?:(?:is|was|has|had|been|became|become|declared|deemed|rendered|marked|now|already|currently)\s+)+`;
+const CURRENT_STATUS = String.raw `(?:valid|current|available|honou?red|in (?:effect|force))`;
+const INVALID_STATUS = String.raw `(?:${VALIDITY_LINK}(?:invalid|void|not\s+${CURRENT_STATUS}|${CANCELLATION})|(?:${VALIDITY_LINK})?no longer\s+${CURRENT_STATUS}|(?:isn['’]t|wasn['’]t)\s+(?:currently\s+)?${CURRENT_STATUS})`;
+const INVALID_QUOTE = new RegExp(String.raw `\b(?:${QUOTE_SUBJECT}\s+${INVALID_STATUS}|${CANCELLATION}\s+${QUOTE_OBJECT}|called\s+${QUOTE_OBJECT}\s+off)\b`, 'i');
+const DENIED_INVALID_QUOTE = String.raw `\b${QUOTE_SUBJECT}\s+(?:${VALIDITY_LINK})?(?:not|never|isn['’]t|wasn['’]t|hasn['’]t)\s+(?:${VALIDITY_LINK})?(?:invalid|void|${CANCELLATION})\b`;
+const QUOTE_STATUS_MENTION = new RegExp(`${QUOTE_ACTION}|${INVALID_QUOTE.source}|${DENIED_INVALID_QUOTE}`, 'gi');
 function quoteNotes(text) {
     return (0, dealtext_ts_1.splitTopLevel)(text, /[;\n]/).flatMap(dealtext_ts_1.sentences);
+}
+function quoteStatusNote(text) {
+    return text.search(QUOTE_STATUS_MENTION) >= 0
+        || (QUOTE_FOLLOW_UP.test(text) && STALE_QUOTE.test(text));
+}
+function affirmsQuote(text) {
+    // Status phrases can contain a negated action while still referring to an existing quote.
+    return (0, text_signals_ts_1.readSignal)(text.replace(QUOTE_STATUS_MENTION, ' '), QUOTE).state === 'affirmed';
 }
 function staleQuote(evidence) {
     const today = new Date().toISOString().slice(0, 10);
     const isExpired = (text) => {
         const deadline = text.match(/\b(?:valid (?:until|through)|expires on) (\d{4}-\d{2}-\d{2})\b/i)?.[1];
-        return Boolean(deadline && deadline < today) || (0, text_signals_ts_1.readSignal)(text, STALE_QUOTE).matched.length > 0;
+        const status = text.replace(/\bhasn['’]t\b/gi, 'has not').replace(/\bhadn['’]t\b/gi, 'had not');
+        return Boolean(deadline && deadline < today) || (0, text_signals_ts_1.readSignal)(status, STALE_QUOTE, INVALID_QUOTE).matched.length > 0;
     };
     const isHistorical = (text) => {
         const issueYear = text.match(QUOTE_ISSUE_YEAR)?.[1];
@@ -46,24 +66,28 @@ function rivalQuoteFromLeverage(value) {
     const notes = quoteNotes(value);
     // A denial of the quote's existence is different from a denial that it was
     // withdrawn. Leave status follow-ups to the status reader below.
-    const claims = notes.filter(text => QUOTE_PRICE.test(text)
-        || !(QUOTE_ACTION.test(text) || (QUOTE_FOLLOW_UP.test(text) && STALE_QUOTE.test(text))));
-    if ((0, text_signals_ts_1.readSignal)(claims.join('; '), QUOTE).state !== 'affirmed')
+    const claims = notes.filter(text => QUOTE_PRICE.test(text) || !quoteStatusNote(text));
+    if (!affirmsQuote(claims.join('; ')))
         return '';
     if (notes.some(text => NON_DEAL_REFERENCE.test(text) && (NON_DEAL_PRICE.test(text) || ILLUSTRATIVE_REFERENCE.test(text))))
         return '';
     const quotes = [];
-    // A status-only note refers to the nearest preceding quote. A later priced
-    // quote starts its own evidence and cannot revive the preceding quote.
+    // A status note normally refers to the nearest preceding quote. An explicit
+    // reference to the original quote stays with the first priced quote.
+    const originalQuoteIndex = notes.findIndex(note => QUOTE_PRICE.test(note));
+    const originalFollowUps = [];
     let followUps = [];
-    for (const note of notes.reverse()) {
+    for (let index = notes.length - 1; index >= 0; index--) {
+        const note = notes[index];
         if (!QUOTE_PRICE.test(note)) {
-            if (QUOTE_FOLLOW_UP.test(note) || QUOTE_ACTION.test(note))
-                followUps.push(note);
+            if (QUOTE_FOLLOW_UP.test(note) || quoteStatusNote(note)) {
+                (ORIGINAL_QUOTE_REFERENCE.test(note) ? originalFollowUps : followUps).push(note);
+            }
             continue;
         }
+        const statuses = index === originalQuoteIndex ? [...followUps, ...originalFollowUps] : followUps;
         if (!note.includes('?') && !uncertainty.test(note) && !NON_DEAL_PRICE.test(note)
-            && (0, text_signals_ts_1.readSignal)(note, QUOTE).state === 'affirmed' && !staleQuote([note, ...followUps]))
+            && affirmsQuote(note) && !staleQuote([note, ...statuses]))
             quotes.push(note);
         followUps = [];
     }

@@ -175,6 +175,126 @@ test('negotiation binds a team’s withdrawal to the priced quote it refers to',
   assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
 });
 
+test('negotiation asks for a current quote when procurement says the renewal quote is invalid', async () => {
+  // USD 41,800 is the only amount, and procurement says it no longer applies.
+  // There is no current price to compare against the seller's quote.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product, competitor_price: '',
+    buyer_leverage: 'The rival quoted USD 41,800 for this renewal. Procurement says the quote is no longer valid.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.match(text, /Ask the buyer for the current written rival quote/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*|a gap of \d+%/);
+});
+
+test('negotiation checks the validity of a quote even when a reporter introduces the status', async () => {
+  // The buyer says the only EUR 9,700 rate has been declared invalid. The
+  // quote referred to as "it" provides no usable price for the migration.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The rival quoted EUR 9,700 for the migration. The buyer confirms it was declared invalid.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+});
+
+test('negotiation keeps a quote when an actor denies the price is invalid', async () => {
+  // The GBP 7,900 quote applies to this renewal. Procurement says it has
+  // never been invalid, so the only supplied amount still supports discovery.
+  const quote = 'The rival quoted GBP 7,900 for this renewal';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `${quote}. Procurement says the quote has never been invalid.`,
+  });
+  assert.ok(section(text, '### Questions to Ask:').includes(`On the quote you shared ('${quote}')`));
+  assert.doesNotMatch(text, /MISSING: competitor price/);
+});
+
+test('negotiation asks for a current quote when the rival cancels the quoted price', async () => {
+  // The account executive cancelled the only GBP 27,600 quote for this
+  // rollout. With no replacement, the seller needs a current quote.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product, competitor_price: '',
+    buyer_leverage: 'The rival quoted GBP 27,600 for the same rollout. Their account executive cancelled the quote.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.match(text, /Ask the buyer for the current written rival quote/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*|a gap of \d+%/);
+});
+
+test('negotiation treats a voided quote as cancelled', async () => {
+  // The only directly supplied price is CAD 19,000. It was voided, so the
+  // dedicated competitor price field cannot provide a current comparison.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    competitor_price: 'CAD 19,000 for the annual subscription. The original written quote was voided.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /On the quote you shared|CAD 19,000/);
+});
+
+test('negotiation uses the separate replacement after a rival cancels the earlier quote', async () => {
+  // The cancellation applies to AUD 31,000. The separate current quote of
+  // AUD 33,500 is the only usable figure, and no seller price basis was given.
+  const replacement = 'The rival quoted AUD 33,500 for this rollout';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `The rival quoted AUD 31,000. Their representative canceled the quote. ${replacement}.`,
+  });
+  const questions = section(text, '### Questions to Ask:');
+  assert.ok(questions.includes(`On the quote you shared ('${replacement}')`));
+  assert.doesNotMatch(questions, /31,000/);
+  assert.doesNotMatch(text, /MISSING: competitor price|a gap of \d+%/);
+});
+
+test('negotiation keeps the current quote when only its review meeting is cancelled', async () => {
+  // The cancelled item is the meeting to review the INR 94,000 quote.
+  // No one cancelled the quote itself, so its price still supports discovery.
+  const quote = 'The rival quoted INR 94,000 for this project';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `${quote}. Procurement cancelled the quote review meeting.`,
+  });
+  assert.ok(section(text, '### Questions to Ask:').includes(`On the quote you shared ('${quote}')`));
+  assert.doesNotMatch(text, /MISSING: competitor price/);
+});
+
+test('negotiation applies an explicit original quote cancellation to the earlier amount', async () => {
+  // The original USD 10,000 quote is cancelled even though the newer USD
+  // 15,000 price was mentioned just before the cancellation. Only USD 15,000 applies.
+  const replacement = 'The rival quoted USD 15,000 for this renewal';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: `The rival quoted USD 10,000. ${replacement}. The original written quote was cancelled.`,
+  });
+  const questions = section(text, '### Questions to Ask:');
+  assert.ok(questions.includes(`On the quote you shared ('${replacement}')`));
+  assert.doesNotMatch(questions, /10,000/);
+  assert.doesNotMatch(text, /MISSING: competitor price|a gap of \d+%/);
+});
+
+test('negotiation preserves the priced quote when cancellation is denied in the same sentence', async () => {
+  // Procurement has not cancelled the only EUR 6,300 quote. Its amount is
+  // still usable, even though the cancellation denial follows it inline.
+  const buyer_leverage = 'The rival quoted EUR 6,300 for the renewal, although procurement hasn’t cancelled the quote';
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product, buyer_leverage,
+  });
+  assert.match(section(text, '### Questions to Ask:'), /On the quote you shared.*EUR 6,300/);
+  assert.doesNotMatch(text, /MISSING: competitor price/);
+});
+
+test('negotiation leaves the rival price missing when the buyer calls the quote off', async () => {
+  // Calling off the single USD 24,600 quote removes that amount from the
+  // current deal. No other price can be carried into discovery.
+  const text = await answer('pricing_negotiation_guide', {
+    scenario: 'competitor_pricing', your_solution: product,
+    buyer_leverage: 'The rival quoted USD 24,600 for this renewal. The buyer called the quote off.',
+  });
+  assert.match(text, /MISSING: competitor price/);
+  assert.doesNotMatch(text, /On the quote you shared|\*\*Competitor Price:\*\*/);
+});
+
 test('negotiation keeps a quote when the team denies withdrawing it', async () => {
   // The approval team explicitly says the GBP 16,200 quote has not been
   // withdrawn. The negated withdrawal removes no amount from consideration.

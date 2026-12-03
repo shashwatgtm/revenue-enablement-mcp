@@ -13,7 +13,7 @@ const region_adapter_ts_1 = require("./region-adapter.js");
 const price_comparison_ts_1 = require("./price-comparison.js");
 const verticals_ts_1 = require("./verticals.js");
 const software_policy_ts_1 = require("./software-policy.js");
-const roi_scope_ts_1 = require("./roi-scope.js");
+const tool_evidence_ts_1 = require("./tool-evidence.js");
 const build_profile_ts_1 = require("./build-profile.js");
 const reserve_tools_ts_1 = require("./reserve-tools.js");
 const widget_layer_ts_1 = require("./widget-layer.js");
@@ -3537,8 +3537,10 @@ function executeDemoScriptBuilder(args) {
 // message when a required input is missing. Tool code above is unchanged.
 // =============================================================================
 exports.SERVER_NAME = 'revenue-enablement-mcp';
-exports.SERVER_VERSION = '1.2.33';
-// Every tool only builds text from its inputs: no storage, no network, no side effects.
+exports.SERVER_VERSION = '1.3.0';
+const ISO_NAMES = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
+function isoCountry(code) { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
+// Every kept tool looks up one company at call time from free public sources (src/lookup.ts). No storage of inputs, no side effects.
 const TOOL_TITLES = {
     "account_plan_builder": "Account Plan Builder",
     "deal_strategy_coach": "Deal Strategy Coach",
@@ -3563,7 +3565,7 @@ function withMeta(tool) {
     return {
         ...tool,
         title,
-        annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     };
 }
 const NEGATIVE_AMOUNT = /\$\s*[-\u2212]\s*\d|(^|[\s(:=,;])[-\u2212](?:\$|usd|inr|eur|gbp|rs\.?|\u20b9|\u20ac|\u00a3)?\s?\d[\d,]*(?:\.\d+)?(?![\d,.]|\s*%)/i;
@@ -3676,8 +3678,25 @@ for (const tool of Object.values(tools)) {
     Object.assign((tool.inputSchema.properties ??= {}), (0, decision_limits_ts_1.decisionInputs)(tool.name));
     tool.description += (0, decision_limits_ts_1.decisionHelp)(tool.name);
 }
+// 4 Dec 2026 uniqueness rebuild: every kept tool looks up a real company at call time (src/lookup.ts, src/tool-evidence.ts).
+// The two tools no lookup can change are taken out of this build's tool list.
+for (const dropped of tool_evidence_ts_1.DROPPED_TOOLS)
+    delete tools[dropped];
+for (const [toolName, spec] of Object.entries(tool_evidence_ts_1.LOOKUP_TOOLS)) {
+    const tool = tools[toolName];
+    if (!tool)
+        continue;
+    const props = (tool.inputSchema.properties ??= {});
+    props[spec.nameKey] = { type: 'string', description: spec.nameDescription };
+    props[spec.domainKey] = { type: 'string', description: spec.domainDescription };
+    if (spec.tickerKey)
+        props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
+    const schema = tool.inputSchema;
+    schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
+    tool.description = tool_evidence_ts_1.LOOKUP_DESCRIPTIONS[toolName] + 'How it works with your inputs: ' + tool.description;
+}
 function createServer() {
-    const server = new index_js_1.Server({ name: exports.SERVER_NAME, version: exports.SERVER_VERSION }, { capabilities: { tools: {} } });
+    const server = new index_js_1.Server({ name: exports.SERVER_NAME, version: exports.SERVER_VERSION }, { capabilities: { tools: {} }, instructions: tool_evidence_ts_1.SERVER_INSTRUCTIONS });
     if (build_profile_ts_1.BUILD_PROFILE.profile !== "current")
         (0, widget_layer_ts_1.attachWidgets)(server);
     server.setRequestHandler(types_js_1.ListToolsRequestSchema, async () => ({
@@ -3703,17 +3722,29 @@ function createServer() {
         const advice = (0, software_policy_ts_1.softwareAdvice)(typed);
         if (advice)
             return { content: [{ type: 'text', text: advice }] };
-        // Owner decision, 13 Nov 2026: ROI cases for GTM and marketing investments only (src/roi-scope.ts).
-        const outOfScope = (0, roi_scope_ts_1.roiScopeDecline)(name, typed);
-        if (outOfScope)
-            return { content: [{ type: 'text', text: outOfScope }] };
+        // 4 Dec 2026: the GTM only scope refusal for ROI cases is removed (blind test R2): any B2B seller's case is in scope.
+        // 4 Dec 2026 uniqueness rebuild: the company lookup runs before the tool, on every call of a kept tool.
+        const looked = await (0, tool_evidence_ts_1.lookupFor)(name, (typed ?? {}));
+        let regionText = (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)(typed, 'buyer'));
+        let regionCountry = /\n### /.test(regionText) ? 'the country in your inputs' : null;
+        if (looked && !regionCountry) {
+            const country = looked.r.country || isoCountry(looked.r.facts.find((f) => f.field.startsWith('Registered headquarters'))?.value.split(', ').pop());
+            if (country) {
+                const viaLookup = (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)({ ...(typed ?? {}), buyer_country: country }, 'buyer'));
+                if (/\n### /.test(viaLookup)) {
+                    regionText = viaLookup.replace('These checks use the market context in your description.', `These checks use the country found in the lookup (${(0, escape_inputs_ts_1.escapeText)(country)}).`);
+                    regionCountry = country;
+                }
+            }
+        }
+        const lead = looked ? (0, tool_evidence_ts_1.leadSections)(name, args, looked.r, looked.label, regionCountry) + '\n\n' : '';
         try {
             const result = (0, pricing_lines_ts_1.pricingLines)(name, executeTool(name, args));
             return {
                 content: [
                     {
                         type: 'text',
-                        text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + (0, reader_actions_ts_1.withReadingGuide)(name, (0, input_evidence_ts_1.holdBuyerCopy)(name, args, (0, dealtext_ts_1.capitaliseSolutionPhrase)(result.replace(/\n{3,}/g, '\n\n'))), args) + ((0, decision_limits_ts_1.decisionLimit)(name, args).stop ? '' : (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)(typed, 'buyer'))),
+                        text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + lead + (0, reader_actions_ts_1.withReadingGuide)(name, (0, input_evidence_ts_1.holdBuyerCopy)(name, args, (0, dealtext_ts_1.capitaliseSolutionPhrase)(result.replace(/\n{3,}/g, '\n\n'))), args) + ((0, decision_limits_ts_1.decisionLimit)(name, args).stop ? '' : regionText),
                     },
                 ],
             };

@@ -9,7 +9,7 @@ import { regionalInputs } from './region-adapter.ts';
 import { readPriceComparison } from './price-comparison.ts';
 import { billingLine } from './verticals.ts';
 import { softwareAdvice, SOFTWARE_REFERRAL } from './software-policy.ts';
-import { roiScopeDecline } from './roi-scope.ts';
+import { LOOKUP_TOOLS, LOOKUP_DESCRIPTIONS, DROPPED_TOOLS, SERVER_INSTRUCTIONS, lookupFor, leadSections } from './tool-evidence.ts';
 import { BUILD_PROFILE } from './build-profile.ts';
 import {reserveTools,isReserveTool,callReserveTool} from './reserve-tools.ts';
 import { attachWidgets } from './widget-layer.ts';
@@ -3600,9 +3600,12 @@ function executeDemoScriptBuilder(args: Record<string, unknown>): string {
 // =============================================================================
 
 export const SERVER_NAME = 'revenue-enablement-mcp';
-export const SERVER_VERSION = '1.2.33';
+export const SERVER_VERSION = '1.3.0';
 
-// Every tool only builds text from its inputs: no storage, no network, no side effects.
+const ISO_NAMES: Record<string, string> = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
+function isoCountry(code: string | undefined): string | undefined { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
+
+// Every kept tool looks up one company at call time from free public sources (src/lookup.ts). No storage of inputs, no side effects.
 const TOOL_TITLES: Record<string, string> = {
   "account_plan_builder": "Account Plan Builder",
   "deal_strategy_coach": "Deal Strategy Coach",
@@ -3629,7 +3632,7 @@ function withMeta<T extends { name: string }>(tool: T) {
   return {
     ...tool,
     title,
-    annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   };
 }
 
@@ -3731,10 +3734,25 @@ function checkRequiredInputs(name: string, args: Record<string, unknown> | undef
 
 for(const tool of Object.values(tools)){Object.assign((tool.inputSchema.properties ??= {}),decisionInputs(tool.name));tool.description+=decisionHelp(tool.name);}
 
+// 4 Dec 2026 uniqueness rebuild: every kept tool looks up a real company at call time (src/lookup.ts, src/tool-evidence.ts).
+// The two tools no lookup can change are taken out of this build's tool list.
+for (const dropped of DROPPED_TOOLS) delete (tools as Record<string, unknown>)[dropped];
+for (const [toolName, spec] of Object.entries(LOOKUP_TOOLS)) {
+  const tool = (tools as Record<string, Tool>)[toolName];
+  if (!tool) continue;
+  const props = ((tool.inputSchema as { properties?: Record<string, unknown> }).properties ??= {});
+  props[spec.nameKey] = { type: 'string', description: spec.nameDescription };
+  props[spec.domainKey] = { type: 'string', description: spec.domainDescription };
+  if (spec.tickerKey) props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
+  const schema = tool.inputSchema as { required?: string[] };
+  schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
+  tool.description = LOOKUP_DESCRIPTIONS[toolName] + 'How it works with your inputs: ' + tool.description;
+}
+
 export function createServer(): Server {
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { capabilities: { tools: {} } }
+    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS }
   );
 
   if (BUILD_PROFILE.profile !== "current") attachWidgets(server);
@@ -3761,9 +3779,20 @@ export function createServer(): Server {
 
     const advice = softwareAdvice(typed);
     if (advice) return { content: [{ type: 'text', text: advice }] };
-    // Owner decision, 13 Nov 2026: ROI cases for GTM and marketing investments only (src/roi-scope.ts).
-    const outOfScope = roiScopeDecline(name, typed);
-    if (outOfScope) return { content: [{ type: 'text', text: outOfScope }] };
+    // 4 Dec 2026: the GTM only scope refusal for ROI cases is removed (blind test R2): any B2B seller's case is in scope.
+
+    // 4 Dec 2026 uniqueness rebuild: the company lookup runs before the tool, on every call of a kept tool.
+    const looked = await lookupFor(name, (typed ?? {}) as Record<string, unknown>);
+    let regionText = regionNotes(regionalInputs(typed, 'buyer'));
+    let regionCountry: string | null = /\n### /.test(regionText) ? 'the country in your inputs' : null;
+    if (looked && !regionCountry) {
+      const country = looked.r.country || isoCountry(looked.r.facts.find((f) => f.field.startsWith('Registered headquarters'))?.value.split(', ').pop());
+      if (country) {
+        const viaLookup = regionNotes(regionalInputs({ ...(typed ?? {}), buyer_country: country }, 'buyer'));
+        if (/\n### /.test(viaLookup)) { regionText = viaLookup.replace('These checks use the market context in your description.', `These checks use the country found in the lookup (${escapeText(country)}).`); regionCountry = country; }
+      }
+    }
+    const lead = looked ? leadSections(name, args as Record<string, unknown>, looked.r, looked.label, regionCountry) + '\n\n' : '';
 
 
     try {
@@ -3772,7 +3801,7 @@ export function createServer(): Server {
         content: [
           {
             type: 'text',
-            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionNotes(regionalInputs(typed, 'buyer'))),
+            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + lead + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionText),
           },
         ],
       };

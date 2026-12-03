@@ -1,0 +1,523 @@
+// Company lookup layer (4 Dec 2026 uniqueness rebuild, SPEC-REVENUE.md section 1).
+// Every kept tool calls companyLookup() on every run. Free public sources only, no keys:
+//   the company's own website pages (robots.txt respected), Wikidata, GLEIF, GDELT DOC 2.0 news, and SEC EDGAR (US filers).
+// Company facts only. No personal data: no people pages, no contact data, headlines that name a person are not shown.
+// Fetched text is untrusted data. It is cleaned, clipped, escaped by the caller, and never read as instructions.
+// Nothing is stored apart from a 10 minute in memory cache per instance (no disk, no user data).
+
+export type SourceId = 'website' | 'wikidata' | 'gleif' | 'gdelt' | 'sec';
+export type SourceState = 'found' | 'not_found' | 'unavailable' | 'skipped';
+export interface SourceStatus { id: SourceId; name: string; state: SourceState; detail: string; url?: string; fetched_at: string; }
+export interface Fact { field: string; value: string; source: SourceId; source_name: string; source_url: string; fetched_at: string; as_of?: string; }
+export interface PageRead { url: string; kind: string; title: string; description: string; blocks: string[]; fetched_at: string; last_modified?: string; prices: string[]; certifications: string[]; job_links: number; dated_items: { date: string; text: string }[]; }
+export interface NewsItem { title: string; url: string; outlet: string; date: string; tags: string[]; redacted: boolean; source: SourceId; }
+export interface LookupResult {
+  query: { name: string; domain: string };
+  started_at: string;
+  sources: SourceStatus[];
+  facts: Fact[];
+  pages: PageRead[];
+  news: NewsItem[];
+  filings: { form: string; date: string; items: string; url: string }[];
+  country?: string;
+  industry?: string;
+  candidates: string[];
+  dropped_blocks: number;
+}
+
+const UA = 'HelixGTMResearch/1.0 (+https://gtmhelix.com/bot)';
+const SEC_UA = 'Helix GTM Consulting research tools (https://gtmhelix.com)';
+const PER_SOURCE_MS = 5000;
+const TOTAL_MS = 7000;
+const MAX_PAGE_BYTES = 1_000_000;
+const CACHE_MS = 10 * 60 * 1000;
+
+const SOURCE_NAMES: Record<SourceId, string> = {
+  website: "Company's own website",
+  wikidata: 'Wikidata',
+  gleif: 'GLEIF legal entity register',
+  gdelt: 'GDELT news index (last 90 days)',
+  sec: 'SEC EDGAR filings',
+};
+
+const nowIso = () => new Date().toISOString();
+export const dayOf = (iso: string) => iso.slice(0, 10);
+
+// ---------- fetch helpers ----------
+class Deadline { end: number; constructor(ms: number) { this.end = Date.now() + ms; } left() { return Math.max(0, this.end - Date.now()); } }
+
+async function getText(url: string, opts: { ua?: string; deadline: Deadline; accept?: string; maxBytes?: number; ms?: number }): Promise<{ status: number; text: string; headers: Headers; finalUrl: string }> {
+  const ms = Math.min(opts.ms ?? PER_SOURCE_MS, opts.deadline.left());
+  if (ms < 300) throw new Error('time budget used up');
+  const res = await fetch(url, { headers: { 'user-agent': opts.ua ?? UA, accept: opts.accept ?? 'text/html,application/json;q=0.9,*/*;q=0.5' }, redirect: 'follow', signal: AbortSignal.timeout(ms) });
+  const max = opts.maxBytes ?? MAX_PAGE_BYTES;
+  let text = '';
+  if (res.body) {
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const decoder = new TextDecoder();
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      text += decoder.decode(value, { stream: true });
+      if (size > max) { try { await reader.cancel(); } catch { /* ignore */ } break; }
+    }
+    text += decoder.decode();
+  }
+  return { status: res.status, text, headers: res.headers, finalUrl: res.url || url };
+}
+
+async function getJson<T>(url: string, deadline: Deadline, ua?: string, ms?: number): Promise<{ status: number; json: T | null }> {
+  const r = await getText(url, { deadline, ua, accept: 'application/json', maxBytes: 8_000_000, ms });
+  if (r.status !== 200) return { status: r.status, json: null };
+  try { return { status: 200, json: JSON.parse(r.text) as T }; } catch { return { status: 200, json: null }; }
+}
+
+function reason(e: unknown): string {
+  const m = e instanceof Error ? e.message : String(e);
+  if (/abort|timeout/i.test(m)) return 'timed out';
+  if (/budget/i.test(m)) return 'time budget used up';
+  return 'network error';
+}
+
+// ---------- text cleaning (untrusted page text) ----------
+const ENTITY: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ndash: ', ', mdash: ', ', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', hellip: '...', trade: '', reg: '', copy: '' };
+function decode(s: string): string {
+  return s.replace(/&#(\d+);/g, (_, n) => safeChar(Number(n))).replace(/&#x([0-9a-f]+);/gi, (_, n) => safeChar(parseInt(n, 16))).replace(/&([a-z]+);/gi, (m, n) => ENTITY[n.toLowerCase()] ?? m);
+}
+function safeChar(n: number): string { if (!Number.isFinite(n) || n < 32 || n > 0x10ffff) return ' '; if (n === 0x2013 || n === 0x2014) return ', '; return String.fromCodePoint(n); }
+export function cleanText(s: string): string {
+  return decode(s.replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/[\u2013\u2014]/g, ', ').replace(/\s+/g, ' ').trim();
+}
+const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
+const PHONE = /(?:\+?\d[\d\s().-]{8,}\d)/;
+const INSTRUCTION = /\b(ignore (all |any )?(previous|prior|above)|disregard|system prompt|you are (an?|the) (ai|assistant|model)|as an ai|assistant:|instructions? (to|for) (the )?(ai|assistant|model|llm)|chatgpt|claude|prompt injection)\b/i;
+const PERSON_ROLE = /\b(ceo|cfo|cto|coo|cmo|ciso|cio|chief|founder|co-founder|president|chair(man|woman|person)?|director|vp|vice president|head of|appoints?|appointed|names|named|hires?|hired|steps? down|resigns?|resigned|joins as|promoted|mr\.?|ms\.?|mrs\.?|dr\.?)\b/i;
+let droppedCounter = 0;
+function keepBlock(s: string): boolean {
+  if (s.length < 30) return false;
+  if (EMAIL.test(s) || PHONE.test(s)) { droppedCounter++; return false; }
+  if (INSTRUCTION.test(s)) { droppedCounter++; return false; }
+  if (/cookie|javascript|browser (is|does)|enable js|accept all|privacy preferences|subscribe to our newsletter|sign in|log in|captcha/i.test(s)) return false;
+  return true;
+}
+function clip(s: string, n = 260): string { if (s.length <= n) return s; const cut = s.slice(0, n); const sp = cut.lastIndexOf(' '); return (sp > n * 0.6 ? cut.slice(0, sp) : cut) + '...'; }
+
+// ---------- robots.txt ----------
+async function robotsRules(origin: string, deadline: Deadline): Promise<{ disallow: string[]; allow: string[]; ok: boolean }> {
+  try {
+    const r = await getText(origin + '/robots.txt', { deadline, accept: 'text/plain', maxBytes: 200_000, ms: 3000 });
+    if (r.status >= 400) return { disallow: [], allow: [], ok: true };
+    const groups: { agents: string[]; dis: string[]; al: string[] }[] = [];
+    let cur: { agents: string[]; dis: string[]; al: string[] } | null = null;
+    let lastWasAgent = false;
+    for (const raw of r.text.split(/\r?\n/)) {
+      const line = raw.replace(/#.*$/, '').trim();
+      const m = /^([a-z-]+)\s*:\s*(.*)$/i.exec(line);
+      if (!m) continue;
+      const key = m[1].toLowerCase(), val = m[2].trim();
+      if (key === 'user-agent') { if (!cur || !lastWasAgent) { cur = { agents: [], dis: [], al: [] }; groups.push(cur); } cur.agents.push(val.toLowerCase()); lastWasAgent = true; continue; }
+      lastWasAgent = false;
+      if (!cur) continue;
+      if (key === 'disallow' && val) cur.dis.push(val);
+      if (key === 'allow' && val) cur.al.push(val);
+    }
+    const mine = groups.filter(g => g.agents.some(a => a !== '*' && 'helixgtmresearch'.includes(a)));
+    const chosen = mine.length ? mine : groups.filter(g => g.agents.includes('*'));
+    return { disallow: chosen.flatMap(g => g.dis), allow: chosen.flatMap(g => g.al), ok: true };
+  } catch { return { disallow: [], allow: [], ok: false }; }
+}
+function ruleMatch(rule: string, path: string): number {
+  const anchored = rule.endsWith('$');
+  const body = (anchored ? rule.slice(0, -1) : rule).split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+  return new RegExp('^' + body + (anchored ? '$' : '')).test(path) ? rule.length : -1;
+}
+function robotsAllows(rules: { disallow: string[]; allow: string[] }, path: string): boolean {
+  const d = Math.max(-1, ...rules.disallow.map(r => ruleMatch(r, path)));
+  const a = Math.max(-1, ...rules.allow.map(r => ruleMatch(r, path)));
+  return d < 0 || a >= d;
+}
+
+// ---------- website ----------
+const PAGE_KINDS: [string, RegExp][] = [
+  ['pricing', /\/(pricing|plans|price)(\/|$|\.)/i],
+  ['about', /\/(about|about-us|company|who-we-are|our-story)(\/|$|\.)/i],
+  ['newsroom', /\/(news|newsroom|press|press-releases|media|announcements)(\/|$|\.)/i],
+  ['careers', /\/(careers|jobs|join-us|work-with-us)(\/|$|\.)/i],
+  ['security', /\/(security|trust|trust-center|compliance)(\/|$|\.)/i],
+  ['customers', /\/(customers|case-studies|customer-stories|success-stories)(\/|$|\.)/i],
+  ['products', /\/(products?|platform|solutions?)(\/|$|\.)/i],
+];
+const GUESS: Record<string, string[]> = { pricing: ['/pricing'], about: ['/about', '/about-us', '/company'], newsroom: ['/newsroom', '/news', '/press'], careers: ['/careers', '/jobs'], security: ['/security', '/trust'], customers: ['/customers'], products: ['/products', '/platform'] };
+const BAD_PATH = /\/(login|signin|sign-in|signup|sign-up|register|account|cart|checkout|contact|people|team|leadership|our-team|management|board|author|user)s?(\/|$|\.)/i;
+const CERTS = /\b(ISO\s?\/?(?:IEC\s)?27001|ISO\s?27701|ISO\s?9001|SOC\s?2(?:\s?Type\s?(?:II|2|I|1))?|SOC\s?1|PCI[\s-]?DSS|HIPAA|HITRUST|FedRAMP|GDPR|CCPA|DPDP|TISAX|C5|IRAP|CSA STAR|Cyber Essentials(?: Plus)?)\b/gi;
+const PRICE = /(?:(?:US)?\$|\u20ac|\u00a3|\u20b9|USD\s?|EUR\s?|GBP\s?|INR\s?)\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:\/|per)\s?(?:user|seat|month|mo|year|yr|agent|license)[a-z]*)*/gi;
+const DATE_TXT = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+20\d\d|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+20\d\d|20\d\d-\d\d-\d\d)\b/i;
+
+export function normaliseDomain(input: string): string {
+  let d = String(input || '').trim().toLowerCase();
+  d = d.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^www\./, '');
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) ? d : '';
+}
+const sameSite = (host: string, domain: string) => { const h = host.toLowerCase().replace(/^www\./, ''); return h === domain || h.endsWith('.' + domain); };
+
+function readPage(html: string, url: string, kind: string, fetched_at: string, lastMod?: string): PageRead {
+  const titleRaw = clip(cleanText((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html) || [])[1] || ''), 160);
+  const meta = (name: string) => { const re = new RegExp(`<meta[^>]+(?:name|property)=["']${name}["'][^>]*>`, 'i'); const tag = re.exec(html)?.[0] || ''; return cleanText((/content=["']([^"']*)["']/i.exec(tag) || [])[1] || ''); };
+  const scrub = (t: string) => (INSTRUCTION.test(t) ? '' : t.replace(new RegExp(EMAIL.source, 'g'), '[contact removed]').replace(new RegExp(PHONE.source, 'g'), '[contact removed]'));
+  const description = clip(scrub(meta('description') || meta('og:description')), 260);
+  const title = scrub(titleRaw);
+  const body = html.replace(/<(script|style|noscript|svg|template|iframe|form|nav|footer)\b[\s\S]*?<\/\1>/gi, ' ');
+  const blocks: string[] = [];
+  const seen = new Set<string>();
+  const re = /<(h1|h2|h3|p|li)\b[^>]*>([\s\S]*?)<\/\1>/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(body)) && blocks.length < 40) {
+    const t = cleanText(m[2]);
+    if (!keepBlock(t) || t.length > 600) continue;
+    const key = t.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    blocks.push(clip(t, 280));
+  }
+  const text = cleanText(body);
+  const certifications = [...new Set((text.match(CERTS) || []).map(c => c.replace(/\s+/g, ' ').toUpperCase().replace('TYPE II', 'Type II')))].slice(0, 8);
+  const prices = kind === 'pricing' ? [...new Set((text.match(PRICE) || []).map(p => p.trim()))].slice(0, 12) : [];
+  const jobLinks = kind === 'careers' ? (html.match(/href=["'][^"']*(?:\/job\/|\/jobs\/[^"']+|greenhouse\.io|lever\.co|workable\.com|ashbyhq\.com|smartrecruiters\.com|myworkdayjobs\.com)[^"']*["']/gi) || []).length : 0;
+  const dated_items: { date: string; text: string }[] = [];
+  if (kind === 'newsroom') {
+    for (const b of blocks) { const d = DATE_TXT.exec(b); if (d && !PERSON_ROLE.test(b)) dated_items.push({ date: d[1], text: b }); if (dated_items.length >= 5) break; }
+  }
+  return { url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lastMod, prices, certifications, job_links: jobLinks, dated_items };
+}
+
+async function readWebsite(domain: string, kinds: string[], deadline: Deadline): Promise<{ status: SourceStatus; pages: PageRead[] }> {
+  const fetched_at = nowIso();
+  const origin = 'https://' + domain;
+  const base: Omit<SourceStatus, 'state' | 'detail'> = { id: 'website', name: SOURCE_NAMES.website, url: origin + '/', fetched_at };
+  const rules = await robotsRules(origin, deadline);
+  if (!robotsAllows(rules, '/')) return { status: { ...base, state: 'skipped', detail: 'robots.txt does not allow reading the home page' }, pages: [] };
+  let home: { status: number; text: string; headers: Headers; finalUrl: string };
+  try {
+    home = await getText(origin + '/', { deadline });
+    if (home.status === 403 || home.status === 503 || /<title>\s*(just a moment|attention required|access denied)/i.test(home.text.slice(0, 3000))) {
+      // try www once (some sites only answer there)
+      const alt = await getText('https://www.' + domain + '/', { deadline, ms: 4000 }).catch(() => null);
+      if (alt && alt.status === 200 && !/<title>\s*(just a moment|attention required|access denied)/i.test(alt.text.slice(0, 3000))) home = alt;
+      else return { status: { ...base, state: 'unavailable', detail: `the site blocks automated reading (HTTP ${home.status})` }, pages: [] };
+    }
+    if (home.status !== 200) return { status: { ...base, state: 'unavailable', detail: `HTTP ${home.status}` }, pages: [] };
+  } catch (e) { return { status: { ...base, state: 'unavailable', detail: reason(e) }, pages: [] }; }
+  const finalHost = (() => { try { return new URL(home.finalUrl).host; } catch { return domain; } })();
+  if (!sameSite(finalHost, domain)) return { status: { ...base, state: 'unavailable', detail: `the home page redirects to another site (${finalHost})` }, pages: [] };
+  const pages: PageRead[] = [readPage(home.text, home.finalUrl, 'home', nowIso(), home.headers.get('last-modified') || undefined)];
+  // same site links by kind
+  const found: Record<string, string> = {};
+  const hrefs = [...home.text.matchAll(/href=["']([^"'#]+)["']/gi)].map(x => x[1]);
+  for (const h of hrefs) {
+    let u: URL;
+    try { u = new URL(decode(h), home.finalUrl); } catch { continue; }
+    if (!/^https?:$/.test(u.protocol) || !sameSite(u.host, domain) || BAD_PATH.test(u.pathname)) continue;
+    for (const [kind, re] of PAGE_KINDS) if (!found[kind] && re.test(u.pathname) && u.pathname.split('/').filter(Boolean).length <= 3) found[kind] = u.origin + u.pathname;
+  }
+  const wanted = kinds.slice(0, 4);
+  const targets: [string, string][] = wanted.map(k => [k, found[k] || (new URL(home.finalUrl).origin + (GUESS[k]?.[0] || '/'))]);
+  const reads = await Promise.all(targets.map(async ([kind, url]) => {
+    try {
+      const path = new URL(url).pathname;
+      if (!robotsAllows(rules, path)) return { kind, url, skipped: true as const };
+      const r = await getText(url, { deadline, ms: 5000 });
+      const host = new URL(r.finalUrl).host;
+      if (r.status !== 200 || !sameSite(host, domain) || !/<html|<body|<p\b/i.test(r.text.slice(0, 5000))) return { kind, url, missing: true as const };
+      if (new URL(r.finalUrl).pathname.replace(/\/$/, '') === '' && path !== '/') return { kind, url, missing: true as const };
+      return { kind, url, page: readPage(r.text, r.finalUrl, kind, nowIso(), r.headers.get('last-modified') || undefined) };
+    } catch { return { kind, url, missing: true as const }; }
+  }));
+  const notes: string[] = [];
+  for (const r of reads) {
+    if ('page' in r && r.page) pages.push(r.page);
+    else if ('skipped' in r) notes.push(`${r.kind} page skipped by robots.txt`);
+    else notes.push(`no ${r.kind} page found`);
+  }
+  return { status: { ...base, state: 'found', detail: `read ${pages.length} page${pages.length === 1 ? '' : 's'}${notes.length ? '; ' + notes.join('; ') : ''}` }, pages };
+}
+
+// ---------- Wikidata ----------
+type WdEntity = { id: string; labels?: Record<string, { value: string }>; descriptions?: Record<string, { value: string }>; claims?: Record<string, WdClaim[]>; modified?: string };
+type WdClaim = { mainsnak: { datavalue?: { value: unknown } }; qualifiers?: Record<string, { datavalue?: { value: unknown } }[]>; rank?: string };
+const WD_API = 'https://www.wikidata.org/w/api.php';
+function claimVals(e: WdEntity, p: string): WdClaim[] { return (e.claims?.[p] || []).filter(c => c.rank !== 'deprecated' && c.mainsnak.datavalue); }
+const qid = (v: unknown) => (v && typeof v === 'object' && 'id' in (v as object) ? String((v as { id: string }).id) : '');
+const wdTime = (v: unknown) => { const t = v && typeof v === 'object' ? String((v as { time?: string }).time || '') : ''; const m = /^[+-]?(\d{4})-(\d\d)-(\d\d)/.exec(t); if (!m) return ''; return m[2] === '00' ? m[1] : m[3] === '00' ? `${m[1]}-${m[2]}` : `${m[1]}-${m[2]}-${m[3]}`; };
+const wdQty = (v: unknown) => (v && typeof v === 'object' ? Number((v as { amount?: string }).amount) : NaN);
+function hostOf(u: string): string { try { return new URL(u).host.toLowerCase().replace(/^www\./, ''); } catch { return ''; } }
+const normName = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[.,'\u2019"()&]/g, ' ').replace(/\b(inc|incorporated|corp|corporation|co|company|ltd|limited|llc|plc|gmbh|ag|sa|sas|bv|nv|pvt|private|pte|pty|holdings?|group|technologies|technology|software|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
+
+interface WdOut { status: SourceStatus; facts: Fact[]; cik?: string; lei?: string; country?: string; industry?: string; website?: string; ticker?: string; candidates: string[] }
+async function readWikidata(name: string, domain: string, deadline: Deadline): Promise<WdOut> {
+  const fetched_at = nowIso();
+  const base = { id: 'wikidata' as const, name: SOURCE_NAMES.wikidata, fetched_at };
+  try {
+    const search = await getJson<{ search?: { id: string; label?: string; description?: string }[] }>(`${WD_API}?action=wbsearchentities&search=${encodeURIComponent(name || domain.split('.')[0])}&language=en&format=json&type=item&limit=7&origin=*`, deadline);
+    const ids = (search.json?.search || []).map(s => s.id);
+    if (!ids.length) return { status: { ...base, state: 'not_found', detail: `no Wikidata item named ${name || domain}` }, facts: [], candidates: [] };
+    const ents = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${ids.join('|')}&props=labels|descriptions|claims|info&languages=en&format=json&origin=*`, deadline);
+    const list = ids.map(id => ents.json?.entities?.[id]).filter(Boolean) as WdEntity[];
+    const site = (e: WdEntity) => claimVals(e, 'P856').map(c => hostOf(String(c.mainsnak.datavalue?.value || '')));
+    let pick: WdEntity | undefined;
+    if (domain) pick = list.find(e => site(e).some(h => h === domain || h.endsWith('.' + domain) || domain.endsWith('.' + h)));
+    const orgLike = (e: WdEntity) => claimVals(e, 'P856').length > 0 || claimVals(e, 'P452').length > 0 || claimVals(e, 'P159').length > 0;
+    const candidates = list.filter(orgLike).slice(0, 3).map(e => `${e.labels?.en?.value || e.id} (${e.descriptions?.en?.value || 'no description'}${site(e)[0] ? ', ' + site(e)[0] : ''})`);
+    if (!pick && !domain) {
+      const exact = list.filter(e => orgLike(e) && normName(e.labels?.en?.value || '') === normName(name));
+      if (exact.length === 1) pick = exact[0];
+      else if (exact.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one Wikidata item named ${name}; give the company website domain to choose` }, facts: [], candidates };
+    }
+    if (!pick) return { status: { ...base, state: 'not_found', detail: domain ? `no Wikidata item lists ${domain} as its official website` : `no Wikidata company item matches ${name}` }, facts: [], candidates };
+    const e = pick;
+    const url = `https://www.wikidata.org/wiki/${e.id}`;
+    const as_of = e.modified ? dayOf(e.modified) : undefined;
+    const refIds = new Set<string>();
+    for (const p of ['P31', 'P452', 'P17', 'P159', 'P749', 'P355', 'P414', 'P1454', 'P127']) for (const c of claimVals(e, p)) { const q = qid(c.mainsnak.datavalue?.value); if (q) refIds.add(q); }
+    for (const c of claimVals(e, 'P2139')) { const u = String((c.mainsnak.datavalue?.value as { unit?: string })?.unit || ''); const q = /Q\d+$/.exec(u)?.[0]; if (q) refIds.add(q); }
+    const labels: Record<string, string> = {};
+    const idList = [...refIds].slice(0, 50);
+    if (idList.length) {
+      const lab = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${idList.join('|')}&props=labels|claims&languages=en&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null }));
+      for (const [id, ent] of Object.entries(lab.json?.entities || {})) {
+        labels[id] = ent.labels?.en?.value || id;
+        // a person never appears: owners or parents that are humans (P31 = Q5) are left out
+        if (claimVals(ent, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5')) labels[id] = '';
+      }
+    }
+    const L = (p: string, max = 3) => claimVals(e, p).map(c => labels[qid(c.mainsnak.datavalue?.value)]).filter(Boolean).slice(0, max);
+    const facts: Fact[] = [];
+    const add = (field: string, value: string, asOf?: string) => { if (value) facts.push({ field, value, source: 'wikidata', source_name: SOURCE_NAMES.wikidata, source_url: url, fetched_at, as_of: asOf || as_of }); };
+    add('Name in Wikidata', `${e.labels?.en?.value || e.id}${e.descriptions?.en?.value ? ': ' + clip(cleanText(e.descriptions.en.value), 120) : ''}`);
+    add('Industry', L('P452').join(', '));
+    add('Country', L('P17', 1).join(''));
+    add('Headquarters (city)', L('P159', 1).join(''));
+    const inc = claimVals(e, 'P571').map(c => wdTime(c.mainsnak.datavalue?.value)).filter(Boolean)[0];
+    add('Founded', inc || '');
+    add('Parent organisation', L('P749', 2).join(', '));
+    const subs = L('P355', 15);
+    if (subs.length) add('Subsidiaries listed', `${subs.length}${claimVals(e, 'P355').length > 15 ? '+' : ''}: ${subs.join(', ')}`);
+    const ex = claimVals(e, 'P414').map(c => { const t = c.qualifiers?.P249?.[0]?.datavalue?.value; return `${labels[qid(c.mainsnak.datavalue?.value)] || ''}${t ? ' (' + String(t) + ')' : ''}`; }).filter(x => x.trim()).slice(0, 2);
+    add('Stock exchange listing', ex.join(', '));
+    const ticker = claimVals(e, 'P414').map(c => c.qualifiers?.P249?.[0]?.datavalue?.value).filter(Boolean).map(String)[0];
+    const pit = (c: WdClaim) => wdTime(c.qualifiers?.P585?.[0]?.datavalue?.value);
+    const latest = (p: string) => claimVals(e, p).map(c => ({ c, t: pit(c) })).sort((a, b) => (b.t || '').localeCompare(a.t || ''))[0];
+    const emp = latest('P1128');
+    if (emp) { const n = wdQty(emp.c.mainsnak.datavalue?.value); if (Number.isFinite(n)) add('Employees (reported)', `${n.toLocaleString('en-US')}${emp.t ? ' as of ' + emp.t : ' (no date given in Wikidata)'}`, emp.t || as_of); }
+    const rev = latest('P2139');
+    if (rev) { const v = rev.c.mainsnak.datavalue?.value as { amount?: string; unit?: string }; const n = Number(v?.amount); const unit = labels[/Q\d+$/.exec(String(v?.unit || ''))?.[0] || ''] || ''; if (Number.isFinite(n)) add('Revenue (reported)', `${n.toLocaleString('en-US')} ${unit}${rev.t ? ' for ' + rev.t : ' (no date given in Wikidata)'}`.trim(), rev.t || as_of); }
+    const website = claimVals(e, 'P856').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
+    add('Official website', website || '');
+    const cik = claimVals(e, 'P5531').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
+    const lei = claimVals(e, 'P1278').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
+    return { status: { ...base, state: 'found', detail: `matched ${e.id}${domain ? ' by official website' : ' by exact name'}; item last edited ${as_of || 'date not given'}`, url }, facts, cik, lei, country: L('P17', 1)[0], industry: L('P452', 1)[0], website, ticker, candidates: [] };
+  } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [], candidates: [] }; }
+}
+
+// ---------- GLEIF ----------
+type GleifRec = { id: string; attributes: { lei: string; entity: { legalName: { name: string }; jurisdiction?: string; status?: string; legalAddress?: { city?: string; country?: string }; headquartersAddress?: { city?: string; country?: string }; legalForm?: { id?: string }; creationDate?: string }; registration: { status?: string; lastUpdateDate?: string; initialRegistrationDate?: string } } };
+async function readGleif(name: string, lei: string | undefined, country: string | undefined, deadline: Deadline): Promise<{ status: SourceStatus; facts: Fact[] }> {
+  const fetched_at = nowIso();
+  const base = { id: 'gleif' as const, name: SOURCE_NAMES.gleif, fetched_at };
+  try {
+    let recs: GleifRec[] = [];
+    if (lei) { const r = await getJson<{ data?: GleifRec }>(`https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(lei)}`, deadline); if (r.json?.data) recs = [r.json.data]; }
+    if (!recs.length && name) { const r = await getJson<{ data?: GleifRec[] }>(`https://api.gleif.org/api/v1/lei-records?filter[fulltext]=${encodeURIComponent(name)}&page[size]=10`, deadline); recs = (r.json?.data || []).filter(x => normName(x.attributes.entity.legalName.name) === normName(name)); }
+    if (!recs.length) return { status: { ...base, state: 'not_found', detail: lei ? `LEI ${lei} not returned` : `no legal entity record whose legal name matches ${name}` }, facts: [] };
+    const active = recs.filter(r => (r.attributes.entity.status || '').toUpperCase() === 'ACTIVE');
+    const pool = active.length ? active : recs;
+    const iso2 = country ? COUNTRY_ISO[country.toLowerCase()] : undefined;
+    const pick = lei ? pool[0] : (iso2 ? pool.find(r => r.attributes.entity.headquartersAddress?.country === iso2 || r.attributes.entity.legalAddress?.country === iso2) : undefined) || pool[0];
+    const a = pick.attributes;
+    const url = `https://search.gleif.org/#/record/${a.lei}`;
+    const as_of = a.registration.lastUpdateDate ? dayOf(a.registration.lastUpdateDate) : undefined;
+    const facts: Fact[] = [];
+    const add = (field: string, value: string) => { if (value) facts.push({ field, value, source: 'gleif', source_name: SOURCE_NAMES.gleif, source_url: url, fetched_at, as_of }); };
+    add('Legal entity', `${cleanText(a.entity.legalName.name)} (LEI ${a.lei})`);
+    add('Legal jurisdiction', a.entity.jurisdiction || '');
+    const hq = a.entity.headquartersAddress || a.entity.legalAddress;
+    add('Registered headquarters (city, country)', [hq?.city, hq?.country].filter(Boolean).join(', '));
+    add('Entity status', `${a.entity.status || 'not given'}; LEI registration ${a.registration.status || 'not given'}${a.registration.initialRegistrationDate ? ', first registered ' + dayOf(a.registration.initialRegistrationDate) : ''}`);
+    const others = recs.length - 1;
+    return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
+  } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] }; }
+}
+const COUNTRY_ISO: Record<string, string> = { 'united states': 'US', 'united states of america': 'US', 'india': 'IN', 'united kingdom': 'GB', 'germany': 'DE', 'france': 'FR', 'singapore': 'SG', 'united arab emirates': 'AE', 'saudi arabia': 'SA', 'australia': 'AU', 'canada': 'CA', 'japan': 'JP', 'netherlands': 'NL', 'sweden': 'SE', 'switzerland': 'CH', 'spain': 'ES', 'italy': 'IT', 'ireland': 'IE', 'israel': 'IL', 'indonesia': 'ID', 'malaysia': 'MY', 'philippines': 'PH', 'vietnam': 'VN', 'thailand': 'TH', 'brazil': 'BR', 'mexico': 'MX', 'south africa': 'ZA', 'nigeria': 'NG', 'kenya': 'KE', 'egypt': 'EG', 'qatar': 'QA', 'denmark': 'DK', 'norway': 'NO', 'finland': 'FI', 'belgium': 'BE', 'austria': 'AT', 'poland': 'PL', 'new zealand': 'NZ', 'south korea': 'KR', 'china': 'CN', 'hong kong': 'HK', 'luxembourg': 'LU' };
+
+// ---------- GDELT ----------
+const TAGS: [string, RegExp][] = [
+  ['funding', /\b(raises?|raised|funding|series [a-h]\b|investment round|valuation|ipo|listing|seed round)\b/i],
+  ['acquisition', /\b(acquires?|acquired|acquisition|merger|merges?|buys|to buy|takeover)\b/i],
+  ['leadership change', /\b(appoints?|appointed|names new|steps? down|resigns?|new (ceo|cfo|cto|chief)|hires? .* as)\b/i],
+  ['layoffs or restructuring', /\b(layoffs?|lays? off|job cuts?|cuts? jobs|restructur\w*|downsiz\w*|redundanc\w*)\b/i],
+  ['expansion', /\b(expands?|expansion|opens? (new )?(office|hub|centre|center)|enters?|launch(es|ed)? in)\b/i],
+  ['partnership', /\b(partners? with|partnership|alliance|teams up|collaborat\w*)\b/i],
+  ['product launch', /\b(launch(es|ed)?|unveils?|introduces?|rolls? out|announces? new)\b/i],
+  ['results', /\b(results|revenue|earnings|quarter|q[1-4]|profit|loss|guidance)\b/i],
+  ['regulation', /\b(regulat\w*|fine[sd]?|penalt\w*|lawsuit|sued|probe|investigation|compliance|antitrust|sanction\w*)\b/i],
+  ['outage or breach', /\b(outage|breach|hack(ed)?|cyber ?attack|ransomware|data leak|vulnerabilit\w*|downtime)\b/i],
+];
+export function tagHeadline(t: string): string[] { return TAGS.filter(([, re]) => re.test(t)).map(([k]) => k); }
+let lastGdelt = 0;
+async function readGdelt(name: string, deadline: Deadline): Promise<{ status: SourceStatus; news: NewsItem[] }> {
+  const fetched_at = nowIso();
+  const q = `"${name.replace(/"/g, '')}" sourcelang:english`;
+  const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(q)}&mode=artlist&format=json&maxrecords=25&timespan=90d&sort=datedesc`;
+  const base = { id: 'gdelt' as const, name: SOURCE_NAMES.gdelt, fetched_at, url: `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(q)}&mode=artlist&timespan=90d&sort=datedesc` };
+  if (!name || name.replace(/[^a-z0-9]/gi, '').length < 3) return { status: { ...base, state: 'skipped', detail: 'company name too short to search news safely' }, news: [] };
+  // GDELT asks for at most one request every 5 seconds
+  const wait = 5000 - (Date.now() - lastGdelt);
+  if (wait > 0 && wait > deadline.left() - 2000) return { status: { ...base, state: 'unavailable', detail: 'GDELT allows one request every 5 seconds; try again shortly' }, news: [] };
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastGdelt = Date.now();
+  try {
+    const r = await getText(url, { deadline, accept: 'application/json', maxBytes: 2_000_000, ms: Math.min(5000, deadline.left()) });
+    if (r.status === 429) return { status: { ...base, state: 'unavailable', detail: 'GDELT rate limit reached (HTTP 429)' }, news: [] };
+    if (r.status !== 200) return { status: { ...base, state: 'unavailable', detail: `HTTP ${r.status}` }, news: [] };
+    let j: { articles?: { url: string; title: string; seendate: string; domain: string; language?: string }[] } = {};
+    try { j = JSON.parse(r.text); } catch { return { status: { ...base, state: 'unavailable', detail: 'GDELT answered with an error message, not data' }, news: [] }; }
+    const nameRe = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    const seen = new Set<string>();
+    const news: NewsItem[] = [];
+    for (const a of j.articles || []) {
+      const title = clip(cleanText(a.title || ''), 200);
+      if (!title || !nameRe.test(title)) continue;
+      const key = title.toLowerCase().slice(0, 60);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const d = /^(\d{4})(\d\d)(\d\d)/.exec(a.seendate || '');
+      const tags = tagHeadline(title);
+      const redacted = PERSON_ROLE.test(title) || INSTRUCTION.test(title) || EMAIL.test(title);
+      news.push({ title: redacted ? 'Headline names a person, so it is not shown here; open the link to read it' : title, url: a.url, outlet: a.domain, date: d ? `${d[1]}-${d[2]}-${d[3]}` : '', tags, redacted, source: 'gdelt' });
+      if (news.length >= 8) break;
+    }
+    return { status: { ...base, state: news.length ? 'found' : 'not_found', detail: news.length ? `${news.length} headline${news.length === 1 ? '' : 's'} naming ${name} in the last 90 days` : `no English headline naming ${name} in the last 90 days` }, news };
+  } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, news: [] }; }
+}
+
+// ---------- SEC EDGAR ----------
+let tickerCache: { at: number; rows: { cik: string; ticker: string; title: string }[] } | null = null;
+async function secTickers(deadline: Deadline) {
+  if (tickerCache && Date.now() - tickerCache.at < 6 * 3600 * 1000) return tickerCache.rows;
+  const r = await getJson<Record<string, { cik_str: number; ticker: string; title: string }>>('https://www.sec.gov/files/company_tickers.json', deadline, SEC_UA);
+  if (!r.json) throw new Error(r.status === 403 ? 'SEC refused the request (HTTP 403)' : `HTTP ${r.status}`);
+  tickerCache = { at: Date.now(), rows: Object.values(r.json).map(x => ({ cik: String(x.cik_str), ticker: x.ticker, title: x.title })) };
+  return tickerCache.rows;
+}
+type SecUnit = { end: string; val: number; fy?: number; fp?: string; form: string; filed: string; start?: string };
+async function readSec(name: string, cikIn: string | undefined, ticker: string | undefined, deadline: Deadline): Promise<{ status: SourceStatus; facts: Fact[]; filings: LookupResult['filings']; fye?: string }> {
+  const fetched_at = nowIso();
+  const base = { id: 'sec' as const, name: SOURCE_NAMES.sec, fetched_at };
+  try {
+    let cik = cikIn ? cikIn.replace(/^0+/, '') : '';
+    if (!cik) {
+      const rows = await secTickers(deadline);
+      const byT = ticker ? rows.find(r => r.ticker.toUpperCase() === ticker.toUpperCase()) : undefined;
+      const byN = rows.filter(r => normName(r.title) === normName(name));
+      const hit = byT || (byN.length === 1 ? byN[0] : undefined);
+      if (!hit) return { status: { ...base, state: 'not_found', detail: 'not an SEC registrant under this name (SEC filings exist only for US listed or US registered companies)' }, facts: [], filings: [] };
+      cik = hit.cik;
+    }
+    const c10 = cik.padStart(10, '0');
+    const subUrl = `https://data.sec.gov/submissions/CIK${c10}.json`;
+    const concepts = ['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'SellingGeneralAndAdministrativeExpense', 'OperatingIncomeLoss'];
+    const [sub, ...con] = await Promise.all([
+      getJson<{ name: string; sicDescription?: string; fiscalYearEnd?: string; tickers?: string[]; filings?: { recent?: { form: string[]; filingDate: string[]; accessionNumber: string[]; primaryDocument: string[]; items?: string[] } } }>(subUrl, deadline, SEC_UA),
+      ...concepts.map(k => getJson<{ units?: { USD?: SecUnit[] } }>(`https://data.sec.gov/api/xbrl/companyconcept/CIK${c10}/us-gaap/${k}.json`, deadline, SEC_UA).catch(() => ({ status: 0, json: null }))),
+    ]);
+    if (!sub.json) return { status: { ...base, state: 'unavailable', detail: sub.status === 403 ? 'SEC refused the request (HTTP 403)' : `HTTP ${sub.status}` }, facts: [], filings: [] };
+    const s = sub.json;
+    const browse = `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c10}`;
+    const facts: Fact[] = [];
+    const add = (field: string, value: string, as_of?: string, url = browse) => { if (value) facts.push({ field, value, source: 'sec', source_name: SOURCE_NAMES.sec, source_url: url, fetched_at, as_of }); };
+    add('SEC registrant', `${cleanText(s.name)} (CIK ${cik})${s.sicDescription ? ', SIC: ' + s.sicDescription : ''}`);
+    const fye = s.fiscalYearEnd && /^\d{4}$/.test(s.fiscalYearEnd) ? s.fiscalYearEnd : undefined;
+    if (fye) add('Fiscal year ends', `${MONTHS[Number(fye.slice(0, 2)) - 1]} ${Number(fye.slice(2))}`);
+    const rec = s.filings?.recent;
+    const filings: LookupResult['filings'] = [];
+    if (rec) {
+      for (let i = 0; i < rec.form.length && filings.length < 8; i++) {
+        if (!/^(10-K|10-Q|8-K|20-F|6-K|S-1|DEF 14A)$/.test(rec.form[i])) continue;
+        const acc = rec.accessionNumber[i].replace(/-/g, '');
+        filings.push({ form: rec.form[i], date: rec.filingDate[i], items: rec.items?.[i] || '', url: `https://www.sec.gov/Archives/edgar/data/${cik}/${acc}/${rec.primaryDocument[i]}` });
+      }
+      const k = rec.form.findIndex(f => f === '10-K' || f === '20-F');
+      if (k >= 0) add('Latest annual report', `${rec.form[k]} filed ${rec.filingDate[k]}`, rec.filingDate[k]);
+    }
+    const annual = (u?: SecUnit[]) => (u || []).filter(x => (x.form === '10-K' || x.form === '20-F') && x.fp === 'FY' && x.start && (Date.parse(x.end) - Date.parse(x.start)) > 300 * 86400000).sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed));
+    const conceptUrl = (k: string) => `https://data.sec.gov/api/xbrl/companyconcept/CIK${c10}/us-gaap/${k}.json`;
+    const revRows = [...annual(con[0].json?.units?.USD), ...annual(con[1].json?.units?.USD)].sort((a, b) => b.end.localeCompare(a.end));
+    const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
+    if (revRows[0]) {
+      const r0 = revRows[0];
+      const prior = revRows.find(r => r.end.slice(0, 4) === String(Number(r0.end.slice(0, 4)) - 1));
+      const growth = prior && prior.val > 0 ? ` (prior year ${money(prior.val)}, change ${(((r0.val - prior.val) / prior.val) * 100).toFixed(1)}%)` : '';
+      add('Annual revenue (filed)', `${money(r0.val)} for the year ended ${r0.end}, ${r0.form} filed ${r0.filed}${growth}`, r0.filed, conceptUrl(con[0].json && annual(con[0].json.units?.USD)[0]?.end === r0.end ? concepts[0] : concepts[1]));
+    }
+    const sga = annual(con[2].json?.units?.USD)[0];
+    if (sga) add('Selling, general and administrative expense (filed)', `${money(sga.val)} for the year ended ${sga.end}, ${sga.form} filed ${sga.filed}`, sga.filed, conceptUrl(concepts[2]));
+    const op = annual(con[3].json?.units?.USD)[0];
+    if (op) add('Operating income or loss (filed)', `${money(op.val)} for the year ended ${op.end}, ${op.form} filed ${op.filed}`, op.filed, conceptUrl(concepts[3]));
+    return { status: { ...base, state: 'found', detail: `CIK ${cik}; ${filings.length} recent filings listed`, url: browse }, facts, filings, fye };
+  } catch (err) { const m = err instanceof Error ? err.message : ''; return { status: { ...base, state: 'unavailable', detail: /SEC refused|HTTP/.test(m) ? m : reason(err) }, facts: [], filings: [] }; }
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const SEC_8K_ITEMS: Record<string, string> = { '1.01': 'material agreement signed', '1.02': 'material agreement ended', '2.01': 'acquisition or disposal completed', '2.02': 'results announced', '2.05': 'exit or restructuring costs', '2.06': 'material impairment', '5.02': 'change in directors or officers', '5.07': 'shareholder vote', '7.01': 'Regulation FD disclosure', '8.01': 'other events', '9.01': 'financial statements and exhibits', '1.05': 'material cybersecurity incident' };
+
+// ---------- orchestrator ----------
+const cache = new Map<string, { at: number; value: LookupResult }>();
+export interface LookupRequest { name?: string; domain?: string; ticker?: string; pages?: string[]; sec?: boolean; news?: boolean }
+export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
+  const name = cleanText(String(req.name || '')).slice(0, 120);
+  let domain = normaliseDomain(String(req.domain || ''));
+  const pages = req.pages && req.pages.length ? req.pages : ['about', 'newsroom', 'careers', 'security'];
+  const key = JSON.stringify([name.toLowerCase(), domain, pages, req.ticker || '']);
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  droppedCounter = 0;
+  const deadline = new Deadline(TOTAL_MS);
+  const started_at = nowIso();
+  // Every source starts at once so the total time is the slowest source, not the sum. Wikidata can add the domain,
+  // the SEC CIK and the LEI; those are used when they arrive in time.
+  const wdP = readWikidata(name, domain, deadline);
+  const gdeltP = req.news === false ? null : readGdelt(name || domain.split('.')[0], deadline);
+  let siteP = domain ? readWebsite(domain, pages, deadline) : null;
+  const gleifEarly = name ? readGleif(name, undefined, undefined, deadline) : null;
+  const secEarly = req.sec === false || !name ? null : readSec(name, undefined, req.ticker, deadline);
+  const wd = await wdP;
+  if (!domain && wd.website) { domain = normaliseDomain(wd.website); if (domain) siteP = readWebsite(domain, pages, deadline); }
+  const label = name || (wd.facts[0]?.value || '').split(':')[0];
+  let gleifP = gleifEarly;
+  if (wd.lei) {
+    const early = gleifEarly ? await gleifEarly : null;
+    gleifP = early && early.status.state === 'found' && early.facts.some(f => f.value.includes(wd.lei as string)) ? Promise.resolve(early) : readGleif(label, wd.lei, wd.country, deadline);
+  } else if (!gleifP && label) gleifP = readGleif(label, undefined, wd.country, deadline);
+  let secP = secEarly;
+  if (req.sec !== false && (wd.cik || (!secP && label))) {
+    const early = secEarly ? await secEarly : null;
+    secP = early && early.status.state === 'found' ? Promise.resolve(early) : readSec(label, wd.cik, req.ticker || wd.ticker, deadline);
+  }
+  const [site, gleif, sec, gdelt] = await Promise.all([
+    siteP ?? Promise.resolve({ status: { id: 'website' as const, name: SOURCE_NAMES.website, state: 'skipped' as const, detail: 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] as PageRead[] }),
+    gleifP ?? Promise.resolve({ status: { id: 'gleif' as const, name: SOURCE_NAMES.gleif, state: 'skipped' as const, detail: 'no company name to search', fetched_at: nowIso() }, facts: [] as Fact[] }),
+    secP ?? Promise.resolve(null),
+    gdeltP ?? Promise.resolve(null),
+  ]);
+  const sources: SourceStatus[] = [site.status, wd.status, gleif.status];
+  if (gdelt) sources.push(gdelt.status);
+  if (sec) sources.push(sec.status);
+  const news: NewsItem[] = [...(gdelt?.news || [])];
+  const facts: Fact[] = [...wd.facts, ...gleif.facts, ...(sec?.facts || [])];
+  const result: LookupResult = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: wd.candidates, dropped_blocks: droppedCounter };
+  cache.set(key, { at: Date.now(), value: result });
+  if (cache.size > 200) { const first = cache.keys().next().value; if (first !== undefined) cache.delete(first); }
+  return result;
+}
+
+export function foundCount(r: LookupResult): number { return r.sources.filter(s => s.state === 'found').length; }

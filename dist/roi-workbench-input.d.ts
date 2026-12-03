@@ -15,12 +15,15 @@ type Evidence = {
     value: string;
     quote: string;
 };
+type ConflictingEvidence = {
+    conflict: true;
+};
 export type Chip = {
     key: string;
     label: string;
     source: Source;
     optional: boolean;
-} & Partial<Evidence>;
+} & Partial<Evidence & ConflictingEvidence>;
 export type ProgrammeInput = {
     ask: string;
     record: string;

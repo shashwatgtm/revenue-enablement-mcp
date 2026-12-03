@@ -162,9 +162,9 @@ function checkPromises(values, intake, rates, required) {
     const narratives = [];
     const proposalFee = suppliedMoney(values, 'proposalSpend');
     const hasQuotedRevenue = intake.fields.some(field => field.key === 'proposalRevenue');
-    const separatePeriod = intake.fields.some(field => field.key === 'proposalRevenueBasis');
+    const periodField = intake.fields.find(field => field.key === 'proposalRevenueBasis') ?? intake.fields.find(field => field.key === 'revenueBasis');
     const per = suppliedMoney(values, hasQuotedRevenue ? 'proposalRevenue' : 'perCustomer');
-    const basis = values[separatePeriod ? 'proposalRevenueBasis' : 'revenueBasis'];
+    const basis = periodField && values[periodField.key];
     const proposalMonths = suppliedNumber(values, 'promisePayback');
     const promisedCustomers = suppliedNumber(values, 'promisecustomers');
     const annual = annualRevenue(per.value, basis);
@@ -172,8 +172,10 @@ function checkPromises(values, intake, rates, required) {
     const grossMargin = suppliedNumber(values, 'margin');
     const payback = (customers) => fee !== undefined && annual !== undefined && proposalFee.currency === per.currency ? (0, roi_funding_ts_1.cacPayback)(fee, customers, annual) : undefined;
     if (!basis && intake.fields.some(field => field.source === 'proposal')) {
-        narratives.push('Proposal payback: MISSING. Enter and confirm the ' + (separatePeriod ? 'quoted ' : '') +
+        narratives.push('Proposal payback: MISSING. Enter and confirm the ' + (periodField?.key === 'proposalRevenueBasis' ? 'quoted ' : '') +
             'revenue period as annual, first 12 months, or monthly.');
+        if (periodField?.conflict)
+            narratives.push('There are conflicting revenue periods. Choose the single period that applies to the revenue per customer.');
     }
     if (basis && proposalMonths !== undefined)
         narratives.push('The proposal quotes ' + months(proposalMonths) + ' of payback.');
@@ -460,7 +462,7 @@ function buildWorkbench(input, confirmations, useReadValues = false) {
     const couldNotSettle = [...new Set(programmes.flatMap(programme => programme.couldNotSettle))];
     const inScope = programmes.filter(programme => !programme.decline);
     const financeQuestions = [...new Set(inScope.flatMap(programme => programme.financeQuestions))];
-    const paper = [
+    const paper = inScope.length ? [
         'Funding case for finance', 'Worked backwards from your figures. Not a forecast.',
         ...programmes.flatMap(programme => programme.decline ? ['', programme.name, programme.decline] : [
             '', programme.name, programme.askSummary, programme.recordSummary,
@@ -470,7 +472,7 @@ function buildWorkbench(input, confirmations, useReadValues = false) {
         '', 'What your CFO will ask', ...financeQuestions,
         'Held out accounts and stop rule: part of the next release.',
         '', 'Could not settle', ...(couldNotSettle.length ? couldNotSettle : ['Does the record apply to this programme?']),
-    ].join('\n');
+    ].join('\n') : '';
     const routes = [...new Set(programmes.map(programme => programme.group))].flatMap(group => {
         if (group === 'abm')
             return [{ label: 'Prioritise the accounts', url: roi_workbench_input_ts_1.WORKBENCH_ROUTES.abm }];

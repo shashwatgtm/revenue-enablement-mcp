@@ -19,8 +19,9 @@ export type Question = 1 | 2 | 5;
 type Source = 'ask' | 'record' | 'proposal';
 type Values = Record<string, string>;
 type Evidence = { value: string; quote: string };
-type RevenueEvidence = { amount: Evidence; basis?: Evidence };
-export type Chip = { key: string; label: string; source: Source; optional: boolean } & Partial<Evidence>;
+type ConflictingEvidence = { conflict: true };
+type RevenueEvidence = { amount: Evidence; basis?: Evidence | ConflictingEvidence };
+export type Chip = { key: string; label: string; source: Source; optional: boolean } & Partial<Evidence & ConflictingEvidence>;
 export type ProgrammeInput = { ask: string; record: string; proposal: string };
 export type CaseInput = { question: Question; programmes: ProgrammeInput[] };
 export type ProgrammeIntake = {
@@ -31,7 +32,7 @@ export type ProgrammeIntake = {
   decline?: string;
   unsupportedPromises: string[];
 };
-type Pattern = [key: string, label: string, evidence: Evidence | undefined, optional?: boolean];
+type Pattern = [key: string, label: string, evidence: Evidence | ConflictingEvidence | undefined, optional?: boolean];
 
 const AMOUNT = String.raw`(?:Rs\.?|INR|₹|S\$|SGD|AED|USD|GBP|EUR|\$|£|€)\s*-?\d[\d,]*(?:\.\d+)?(?:\s*(?:lakhs?|crores?|million|billion|thousand|[km])\b)?`;
 const MONEY = String.raw`(?:${AMOUNT}|-?\d[\d,]*(?:\.\d+)?\s*(?:lakhs?|crores?)\b)`;
@@ -46,8 +47,19 @@ const STAGE_PATTERNS: Record<Stage, string> = {
 };
 const NEGATED = /\b(?:not|never|excluding|instead of|rather than)\s*(?:about\s*)?(?:\w+\s+){0,2}$/i;
 const REVENUE_BASIS = ['annual', 'first 12 months', 'monthly'] as const;
-const REVENUE_PERIOD = String.raw`(?:a year|per year|annually|a month|per month|monthly|in (?:its|their|the) first (?:year|12 months))\b`;
-const CONSUMER_ONLY = /\b(?:(?:B2C|D2C|consumer)[ -]only|(?:only|exclusively)\s+(?:sell(?:s|ing)?\s+(?:\S+\s+){0,4}?to\s+|serve(?:s|ing)?\s+|to\s+)?(?:consumers?|individuals?)|(?:consumers?|individuals?|B2C|D2C)\s+(?:only|exclusively))\b/i;
+const REVENUE_PERIOD = String.raw`(?:a year|per year|yearly|annually|a month|per month|monthly|in (?:its|their|the) first (?:year|12 months))\b`;
+const PERIOD_NAME = String.raw`(?:first (?:year|12 months)|annual(?:ly)?|yearly|(?:per|a) year|monthly|(?:per|a) month)\b`;
+const PERIOD_LABEL = new RegExp(String.raw`\brevenue (?:period|basis)\s*[:=]\s*(${PERIOD_NAME}(?:\s*(?:/|\bor\b|\band\b)\s*${PERIOD_NAME})*)`, 'i');
+const PERIOD_WORDS = new RegExp(String.raw`\b(${PERIOD_NAME}|ACV\b|ARR per (?:new )?customer\b)`, 'i');
+const CONSUMER_AUDIENCE = String.raw`(?:(?:end )?consumers?|(?:private )?(?:individuals?|households?)|families|B2C|D2C)`;
+const BUSINESS_AUDIENCE = String.raw`(?:(?:B2B|business|commercial|corporate|enterprise) (?:customers?|clients?|accounts?)|B2B|business(?:es)?|companies|organi[sz]ations|enterprises?)`;
+const SELLER_SUBJECT = String.raw`(?:we|i|(?:our|my) (?:business|company|firm|service|team))`;
+const CONSUMER_ONLY = new RegExp(String.raw`\b(?:(?:B2C|D2C|consumer)[ -]only|(?:only|exclusively)\s+(?:sell(?:s|ing)?\s+(?:\S+\s+){0,6}?to\s+|serve(?:s|ing)?\s+|to\s+)?${CONSUMER_AUDIENCE}|${CONSUMER_AUDIENCE}\s+(?:only|exclusively))\b`, 'i');
+const SELLER_CONSUMER_SALES = new RegExp(String.raw`\b${SELLER_SUBJECT}\s+(?:sells?\b.{0,100}?\bto|serves?)\s+${CONSUMER_AUDIENCE}\b`, 'i');
+const NO_BUSINESS_CUSTOMERS = new RegExp(String.raw`^(?:${SELLER_SUBJECT}\s+)?(?:(?:(?:have|has)\s+)?(?:no|zero)\s+${BUSINESS_AUDIENCE}|(?:do(?:es)? not|don['’]t|doesn['’]t|never)\s+(?:have|serve|sell to)\s+(?:any\s+)?${BUSINESS_AUDIENCE})\b`, 'i');
+const ADDS_BUSINESS_CUSTOMERS = new RegExp(String.raw`^\s+(?:and|or)\s+(?:also\s+)?(?:sell to\s+)?${BUSINESS_AUDIENCE}\b`, 'i');
+const OTHER_SELLER = /^(?:(?:a|an|the|our|my|your|their)\s+(?:prospects?|customers?|clients?|buyers?|competitors?|partners?)|they)\b/i;
+const OWN_CUSTOMER_BASE = new RegExp(String.raw`^(?:our|my)\s+(?:customers|clients|buyers)\s+are\s+(?:(?:only|exclusively)\s+)?${CONSUMER_AUDIENCE}\b`, 'i');
 export const SELLER_SCOPE_DECLINE = 'This workbench is for sellers of B2B software and IT services. Add an ask for that business audience.';
 const GROUP_NAMES: Record<string, string> = {
   abm: 'ABM', events: 'Events', media: 'Paid media', outbound: 'Outbound',
@@ -125,32 +137,40 @@ function revenueAmount(text: string, fee?: Evidence): RevenueEvidence | undefine
   const unlabelled = found ? undefined : evidence(text,unlabelledPatterns,moneyToken);
   const amount = found ?? unlabelled;
   if (!amount || !found && amount.value === fee?.value) return undefined;
-  const explicit = evidence(text, [/\brevenue (?:period|basis)\s*[:=]\s*(annual|first 12 months|monthly)\b/i],
-    value => value.toLowerCase());
-  const periodWords = /\b(first (?:year|12 months)|monthly|(?:per|a) month|annual|ACV|ARR per (?:new )?customer|(?:per|a) year|annually)\b/i;
-  const possible = new Map((found ? labelledPatterns : unlabelledPatterns).flatMap(candidate =>
-    positiveMatches(text,candidate).filter(match => moneyToken(match[1]) === amount.value)
-      .flatMap(match => positiveMatches(match[0],periodWords).map(period => {
-        const quote = period[1];
-        const value = /first/i.test(quote) ? 'first 12 months' : /month/i.test(quote) ? 'monthly' : 'annual';
-        return [value,quote] as const;
-      })),
+  const amountStatements = (found ? labelledPatterns : unlabelledPatterns).flatMap(candidate =>
+    positiveMatches(text,candidate).filter(match => moneyToken(match[1]) === amount.value).map(match => match[0]));
+  const declarations = positiveMatches(text,PERIOD_LABEL).map(match => match[1]);
+  const possible = new Map([...amountStatements,...declarations].flatMap(statement =>
+    positiveMatches(statement,PERIOD_WORDS).map(([,quote]) => {
+      const value = /first/i.test(quote) ? 'first 12 months' : /month/i.test(quote) ? 'monthly' : 'annual';
+      return [value,quote] as const;
+    }),
   ));
+  if (possible.size > 1) return {amount,basis:{conflict:true}};
   const unique = possible.size === 1 ? [...possible][0] : undefined;
-  return {amount,basis:explicit ?? (unique && {value:unique[0],quote:unique[1]})};
+  return {amount,basis:unique && {value:unique[0],quote:unique[1]}};
 }
 
 export function consumerOnlySeller(text: string): boolean {
-  return text.split(/[,.;!?\n]+|\bbut\b/i).some(clause => {
-    const match = CONSUMER_ONLY.exec(clause);
-    if (!match) return false;
-    const before = clause.slice(0,match.index);
-    const after = clause.slice(match.index + match[0].length);
-    const buyerDescription = /^(?:B2C|D2C|consumer)[ -]only\b/i.test(match[0]) &&
-      /\b(?:for|to|targeting)\s+(?:(?:the|a|an)\s+)?$/i.test(before);
-    return !NEGATED.test(before) &&
-      !buyerDescription && !/\b(?:and|or)\s+$/i.test(before) &&
-      !/^\s+(?:and|or)\s+(?:also\s+)?(?:sell to\s+)?(?:B2B|business(?:es)?|companies|organi[sz]ations)\b/i.test(after);
+  const clauses = text.replace(/"[^"\n]*"|“[^”\n]*”/g,'').split(/[,.;!?\n]+|\bbut\b/i)
+    .map(clause => clause.trim()).filter(clause => !OTHER_SELLER.test(clause) || OWN_CUSTOMER_BASE.test(clause));
+  const exclusive = clauses.some(clause => {
+    return positiveMatches(clause,CONSUMER_ONLY).some(match => {
+      const before = clause.slice(0,match.index);
+      const after = clause.slice(match.index! + match[0].length);
+      const buyerDescription = /^(?:B2C|D2C|consumer)[ -]only\b/i.test(match[0]) &&
+        (/\b(?:for|to|targeting)\s+(?:(?:the|a|an)\s+)?$/i.test(before) ||
+          /^\s+(?:prospects?|customers?|clients?|buyers?|competitors?|partners?)\b/i.test(after));
+      const anotherSeller = /\b(?:who|that|which)\s+(?:only\s+)?(?:sell(?:s|ing)?|serve(?:s|ing)?)\b.{0,100}$/i.test(before);
+      return !buyerDescription && !anotherSeller && !/\b(?:and|or)\s+$/i.test(before) &&
+        !/\b(?:isn['’]t|aren['’]t|don['’]t|doesn['’]t|no longer)\s+(?:\w+\s+){0,2}$/i.test(before) &&
+        !ADDS_BUSINESS_CUSTOMERS.test(after);
+    });
+  });
+  if (exclusive) return true;
+  return clauses.some(clause => SELLER_CONSUMER_SALES.test(clause)) && clauses.some(clause => {
+    if (NO_BUSINESS_CUSTOMERS.test(clause)) return true;
+    return SELLER_CONSUMER_SALES.test(clause) && clause.split(/\s+and\s+/i).slice(1).some(next => NO_BUSINESS_CUSTOMERS.test(next));
   });
 }
 function singleAmount(text: string, exclude: (Evidence | undefined)[]) {
@@ -296,7 +316,7 @@ function readProgramme(p: ProgrammeInput, question: Question): ProgrammeIntake {
       : revenuePeriod);
   }
   if (quotedPayback) proposalFields.push(['promisePayback','Quoted payback (months)',quotedPayback]);
-  const recognized = proposalFields.flatMap(([, , item]) => item ? [item.quote] : []);
+  const recognized = proposalFields.flatMap(([, , item]) => item && 'quote' in item ? [item.quote] : []);
   const unsupportedPromises = proposal.split(/\n+|[!?;]+|\.(?=\s+[A-Z])/).map(line=>line.trim())
     .filter(line => line && (!recognized.some(quote => line.includes(quote)) ||
       /\b(?:guarantee|promise|commit|pipeline|lift|increase|improve|growth)\b/i.test(line.replace(recognized.find(quote => line.includes(quote)) ?? '', ''))))
@@ -306,13 +326,17 @@ function readProgramme(p: ProgrammeInput, question: Question): ProgrammeIntake {
     fields: [...chips(askFields,'ask'),...chips(recordFields,'record'),...chips(proposalFields,'proposal')],
     name: GROUP_NAMES[group] ?? (classification.kind === 'enabler' ? 'Software or data purchase' : 'Marketing programme'),
     group, classification: classification.kind,
-    decline: consumerOnlySeller(ask) ? SELLER_SCOPE_DECLINE : work && !eligible ? ROI_SCOPE_DECLINE : undefined,
+    decline: work && !eligible ? ROI_SCOPE_DECLINE : undefined,
     unsupportedPromises,
   };
 }
 
 export function intake(input: CaseInput) {
-  return input.programmes.map(programme => readProgramme(programme, input.question));
+  const consumerOnly = input.programmes.some(programme => consumerOnlySeller(programme.ask));
+  return input.programmes.map(programme => {
+    const parsed = readProgramme(programme, input.question);
+    return consumerOnly ? {...parsed,decline:SELLER_SCOPE_DECLINE} : parsed;
+  });
 }
 
 const AMOUNTS = new Set(['spend','perCustomer','recordSpend','recordFirstYear','boardTarget','proposalSpend','proposalRevenue']);

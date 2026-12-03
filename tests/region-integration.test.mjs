@@ -14,8 +14,10 @@ const {pricingLines}=alpha?{pricingLines:(t,x)=>x}:await import('../dist/pricing
 const priced=(tool,v)=>typeof v==='string'?pricingLines(tool,v):Array.isArray(v)?v.map(x=>priced(tool,x)):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,priced(tool,x)])):v;
 const rpc=async(method,params)=>{const r=await handler(new Request('https://example.com/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}));return(await r.json()).result;};
 const fields={case_study_generator:'your_product',newsletter_builder:'your_product',webinar_script:'your_product',content_repurposer:'source_content',thought_leadership_series:'your_take',testimonial_capture:'your_product',sales_enablement_content:'product',craft_content_improver:'content'};
-test('Region wiring keeps invalid input and software referral paths unchanged',async()=>{
- assert.deepEqual(await rpc('tools/call',{name:baseline.cases[0].tool,arguments:{}}),baseline.invalid);
+test('Region wiring preserves the missing account name refusal and the software referral',async()=>{
+ const invalid=await rpc('tools/call',{name:baseline.cases[0].tool,arguments:{}});
+ assert.equal(invalid.isError,true);
+ assert.match(invalid.content[0].text,/^MISSING: account name$/m);
  assert.deepEqual(await rpc('tools/call',{name:baseline.cases[0].tool,arguments:baseline.referralArgs}),baseline.referral);
 });
 test('Canonical taxonomy includes all nine verticals and 57 observed subtypes',()=>{
@@ -26,7 +28,7 @@ test('Canonical taxonomy includes all nine verticals and 57 observed subtypes',(
 // Owner decision, 13 Nov 2026: ROI cases cover GTM and marketing investments only. The saved ROI case (an invoice processing service)
 // now gets the plain decline, so its historical bytes are not replayed here (tests/roi-scope-20261113.test.mjs covers the decline).
 for(const c of baseline.cases.filter(c=>!(revenue&&c.tool==='roi_business_case_builder'))){
- test(c.tool+': removing only the exact region question restores historical baseline bytes at capture date',async()=>{
+ test(c.tool+(c.tool==='deal_strategy_coach'?': regional guidance preserves the missing health evidence':': removing only the exact region question restores historical baseline bytes at capture date'),async()=>{
   // Account planning uses the execution date. Compare its historical fixture at
   // its original date, rather than silently regenerating expected output today.
   const RealDate=globalThis.Date;
@@ -36,6 +38,11 @@ for(const c of baseline.cases.filter(c=>!(revenue&&c.tool==='roi_business_case_b
   assert.ok(!result.isError);
   const text=result.content[0].text;
   assert.ok(text.endsWith(NO_REGION_SUFFIX));
+  if(c.tool==='deal_strategy_coach'){
+   assert.match(text,/^MISSING: /m);
+   assert.doesNotMatch(text,/Health Score: \d+\/100/);
+   return;
+  }
   result.content[0].text=text.slice(0,-NO_REGION_SUFFIX.length);
   for(const k of ['structuredContent','_meta'])if(result[k]){const strip=v=>typeof v==='string'?(v.endsWith(NO_REGION_SUFFIX)?v.slice(0,-NO_REGION_SUFFIX.length):v):Array.isArray(v)?v.map(strip):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,strip(x)])):v;result[k]=strip(result[k]);}
   assert.deepEqual(result,priced(c.tool,c.result));

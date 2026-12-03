@@ -17,6 +17,7 @@ export interface RoiStructureInput {
     ownCost: number | null;
     ownPct: number | null;
 }
+export declare function readQuotedImplementationCost(text: string): number | null;
 export declare function readRoiMetrics(text: string): {
     quotedMetrics: string;
     avoidedCostLines: string;

@@ -6,7 +6,7 @@ import { sizeReading } from './text-signals.ts';
 // path with a buyer figure is unchanged and lives in index.ts). It reads as the business case laid out for this buyer: what the buyer pays (the arithmetic
 // on the user's own price), the cost lines the buyer's current way of working holds (each with its own question), what the quoted results tell you to
 // measure, and the questions for the driver chosen, worded for the buyer's industry and the seller's business model. What is missing is listed once, at the end.
-import { clip, describeWith, joinList, solutionBrief, parseProof, proofPhrase, proofSource, upperFirst } from './dealtext.ts';
+import { clip, describeWith, joinList, solutionBrief, parseProof, proofPhrase, proofSource, upperFirst, sentences, splitTopLevel } from './dealtext.ts';
 import { buyerContextFor } from './verticals.ts';
 import { briefOf, readModel, reframeSector, matchPart, namedParts, joinSplitClaims, shared, cleanBrief, sellerWords, cleanIndustry, industryFromTitle, lowerStart, modelWords, partsOf, quoted, readThreats, some, stripEnd, type Deps } from './rw1-common.ts';
 
@@ -21,6 +21,121 @@ const AVOIDED_COST_LABEL = /^(?:avoided costs?|costs? avoided|cost avoidance)\s*
 const AVOIDED_COST_WORDS = /\b(?:avoid(?:s|ed|ing)? (?:the |an? |estimated |future )?(?:costs?|spend|fees?|charges?|expenses?)|(?:costs?|spend|fees?|charges?|expenses?) (?:avoided|avoidance)|saves? the cost of|instead of paying|would otherwise cost)\b/i;
 const MONEY_AMOUNT = String.raw`(?:(?:[$€£₹]|\b(?:USD|EUR|GBP|INR))\s*\d[\d,.]*(?:\s*(?:[kmb]|thousand|million|billion|lakh|crore)\b)?|\b\d[\d,.]*\s+(?:dollars?|euros?|pounds?|rupees?)\b)`;
 const AVOIDED_MONEY = new RegExp(String.raw`\bavoid(?:s|ed|ing)?\s+(?:(?:an?|the|estimated|illustrative|about|roughly|up to|at least)\s+)*${MONEY_AMOUNT}|${MONEY_AMOUNT}(?:\s+(?:a year|per year|annually|was|were))*\s+avoided\b`, 'i');
+const IMPLEMENTATION_AMOUNT = /\bimplementation\s+(?:cost|fee|charge)\s*(?::|\b(?:of|is|at)\b)\s*(?:USD\s*\$?|\$)\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)(?![\d,]|\.\d|\s*(?:\w{0,5}\s+)?(?:thousand|million|billion|lakhs?|crores?|[kmb]\b))/gi;
+const QUOTE_APPROVAL = String.raw`(?:signed|accepted|approved|executed|confirmed|final)\s+(?:(?:written|vendor|supplier)\s+)?`;
+const WITHDRAWAL_NOUN = String.raw`(?:withdrawal|cancell?ation|revocation|rescission|retraction|voiding)`;
+const UNCONFIRMED_QUOTE = new RegExp(String.raw`\b(?:placeholders?|illustrative|hypothetical|for (?:example|planning)|planning (?:only|estimate)|draft quote|unsigned|unapproved|unconfirmed|unverified|budgetary|tentative|pending|estimate[ds]?|expired|(?:no|without|not)(?:\s+(?!${WITHDRAWAL_NOUN}\b)\w+){0,4}\s+(?:quote|order form)|(?:quote|order form).{0,50}\b(?:not|never)\s+(?:signed|approved|agreed|confirmed|accepted)|if)\b`, 'i');
+const PAST_PERIOD = String.raw`(?:last|prior|previous)\s+(?:year|quarter|month|week)`;
+const PAST_QUOTE_AGE = String.raw`(?:${PAST_PERIOD}(?:['’]s)?|old|older|outdated|prior|previous|historical)`;
+const CURRENT_QUOTE_AGE = String.raw`(?:current(?:ly)?|new|replacement)`;
+const QUOTE_DOCUMENT = String.raw`(?:quote|order form)\b`;
+const CONFIRMED_QUOTE = String.raw`\b(?:(?:${CURRENT_QUOTE_AGE}|${PAST_QUOTE_AGE})\s+)?${QUOTE_APPROVAL}${QUOTE_DOCUMENT}`;
+const CURRENT_QUOTE = new RegExp(String.raw`\b${CURRENT_QUOTE_AGE}\s+`, 'i');
+const QUOTE_LEADS_COST = new RegExp(String.raw`${CONFIRMED_QUOTE}(?:\s+#\w+)?(?:\s*:\s*|\s+(?:lists|states|shows|specifies|includes|confirms|sets|has)\s+)(?:an?\s+|the\s+)?(?:one[- ]time\s+)?$`, 'i');
+const QUOTE_FOLLOWS_COST = new RegExp(String.raw`^\s*(?:per|under|from|as stated in)\s+(?:(?:the|our|a|an)\s+)?${CONFIRMED_QUOTE}`, 'i');
+const WITHDRAWN_QUOTE = 'withdrawn|superseded|cancelled|canceled|voided|rescinded|revoked|retracted|pulled';
+const INACTIVE_QUOTE = `${WITHDRAWN_QUOTE}|void|expired`;
+const WITHDRAWAL_VERB = `withdrew|${WITHDRAWN_QUOTE}`;
+const OLDER_QUOTE = String.raw`(?:(?:the|our|a|an)\s+)?${PAST_QUOTE_AGE}\s+(?:${QUOTE_APPROVAL})?${QUOTE_DOCUMENT}`;
+const QUOTE_OR_FEE_REFERENCE = String.raw`(?:(?:the|this|that|our|its)\s+)?(?:(?:${PAST_QUOTE_AGE}|${CURRENT_QUOTE_AGE})\s+)?(?:${QUOTE_APPROVAL})?(?:${QUOTE_DOCUMENT}|implementation (?:cost|fee|charge)\b)`;
+const ACTIVE_WITHDRAWAL = new RegExp(String.raw`\b(?:(?<negated>not|never|[a-z]+n['’]t)(?:\s+(?:yet|[a-z]+ly)){0,2}\s+)?(?:${WITHDRAWAL_VERB})\s+(?<reference>it\b|${QUOTE_OR_FEE_REFERENCE})`, 'gi');
+const NOMINAL_WITHDRAWAL = new RegExp(String.raw`\b(?:${WITHDRAWAL_NOUN}\s+of\s+(?<reference>it\b|${QUOTE_OR_FEE_REFERENCE})|(?<possessor>${QUOTE_OR_FEE_REFERENCE})['’]s\s+${WITHDRAWAL_NOUN}\b(?!\s+(?:policy|policies|terms|rights?|window|fees?|period|process|option|procedure|clause|rules)\b))`, 'gi');
+const TENTATIVE_WITHDRAWAL = /\b(?:no|not|never|[a-z]+n['’]t|possible|potential|proposed|discuss(?:ed|ion)|whether|if|denied)\b/i;
+const DENIED_WITHDRAWAL = /^\s*(?:(?:was|is|has|had)\s+)?(?:not|never)\s+(?:(?:yet|been)\s+){0,2}(?:confirmed|recorded|approved|verified|completed)\b/i;
+const PAST_QUOTE_STATUS = String.raw`(?:(?:was|is|has been|had been)\s+)?(?:(?:later|then|subsequently)\s+)?(?:(?:from|dated|signed|approved|accepted|issued)\s+${PAST_PERIOD}|${INACTIVE_QUOTE}|no longer (?:valid|current)|not current)\b`;
+const PASSIVE_WITHDRAWAL = new RegExp(String.raw`\b${QUOTE_OR_FEE_REFERENCE}\s+(?:(?:was|is|has been|had been)\s+)(?:(?:later|then|subsequently)\s+)?(?:${WITHDRAWN_QUOTE})\b`, 'i');
+const PRICED_QUOTE_STATUS = new RegExp(String.raw`^\s*,?\s*(?:and|but)\s+(?:(?:it|the (?:quote|order form))\s+)?${PAST_QUOTE_STATUS}`, 'i');
+const PAST_QUOTE = new RegExp([
+  String.raw`\b(?:${PAST_QUOTE_AGE}|${INACTIVE_QUOTE})\s+(?:\w+\s+){0,3}(?:quote|order form)\b`,
+  String.raw`\b(?:quote|order form)\s+${PAST_QUOTE_STATUS}`,
+  String.raw`(?:^|\b(?:but|however)\s+)(?:it|this|that)\s+${PAST_QUOTE_STATUS}`,
+].join('|'), 'i');
+const OLDER_QUOTE_WITHDRAWAL = String.raw`(?:\w+\s+){1,5}(?:${WITHDRAWAL_VERB})\s+${OLDER_QUOTE}(?:\s+(?:today|yesterday|earlier|this (?:morning|afternoon)|${PAST_PERIOD}))?`;
+const OLDER_QUOTE_WITHDRAWAL_NOUN = String.raw`(?:\w+\s+){0,7}(?:${WITHDRAWAL_NOUN}\s+of\s+${OLDER_QUOTE}|${OLDER_QUOTE}['’]s\s+${WITHDRAWAL_NOUN})(?:\s+(?:was|is|has been)\s+(?:confirmed|recorded|verified))?`;
+const SEPARATE_PAST_QUOTE_NOTE = new RegExp(
+  String.raw`^(?:${OLDER_QUOTE}\s+${PAST_QUOTE_STATUS}|${OLDER_QUOTE_WITHDRAWAL}|${OLDER_QUOTE_WITHDRAWAL_NOUN})(?:\s+because\s+(?<reason>[^.!?]+))?[.!]?$`, 'i',
+);
+const RECURRING_CHARGE = /^\s*(?:\/\s*|(?:per|a|each)\s+)(?:week|month|quarter|year|seat|user|transaction)\b/i;
+const QUOTE_NOTE_SEPARATOR = new RegExp(String.raw`[;\n]|\s+(?:but|while|whereas|and)\s+(?=(?:(?:the|an?|our)\s+)?${CONFIRMED_QUOTE})`, 'i');
+const OLDER_QUOTE_REFERENCE = new RegExp(String.raw`\b${OLDER_QUOTE}`, 'i');
+const SEPARATE_PRICE_EXAMPLE = /^(?:for (?:example|planning only|illustration)|(?:an? )?(?:illustrative|hypothetical|example|budgetary) (?:implementation|price|cost|fee))\b/i;
+
+function hasWithdrawal(note: string, allowPronoun: boolean, separateOlderQuote: boolean): boolean {
+  const namesPricedQuote = (reference: string) =>
+    (allowPronoun || reference.toLowerCase() !== 'it') &&
+    !(separateOlderQuote && OLDER_QUOTE_REFERENCE.test(reference));
+  return [...note.matchAll(ACTIVE_WITHDRAWAL)].some(({ groups }) =>
+    groups && !groups.negated && namesPricedQuote(groups.reference)) ||
+    [...note.matchAll(NOMINAL_WITHDRAWAL)].some(match => {
+      const reference = match.groups?.reference ?? match.groups?.possessor;
+      return reference && namesPricedQuote(reference) && !TENTATIVE_WITHDRAWAL.test(note.slice(0, match.index)) &&
+        !DENIED_WITHDRAWAL.test(note.slice(match.index + match[0].length));
+    });
+}
+
+function quoteCannotSupplyCost(note: string, adjacent: boolean, separateOlderQuote = false): boolean {
+  const quoteStatus = note.replace(NOMINAL_WITHDRAWAL, '');
+  return (adjacent && (UNCONFIRMED_QUOTE.test(quoteStatus) || PAST_QUOTE.test(quoteStatus))) ||
+    PASSIVE_WITHDRAWAL.test(note) || hasWithdrawal(note, adjacent, separateOlderQuote);
+}
+
+function implementationPrices(note: string) {
+  return [...note.matchAll(IMPLEMENTATION_AMOUNT)].map(match => {
+    const before = note.slice(0, match.index);
+    const after = note.slice(match.index + match[0].length);
+    const leadingQuote = QUOTE_LEADS_COST.exec(before)?.[0];
+    const trailingQuote = QUOTE_FOLLOWS_COST.exec(after)?.[0];
+    return {
+      amount: Number(match[1].replace(/,/g, '')),
+      attribution: leadingQuote ?? trailingQuote,
+      beforeQuote: before.slice(0, before.length - (leadingQuote?.length ?? 0)),
+      afterPrice: after,
+      afterQuote: after.slice(leadingQuote ? 0 : trailingQuote?.length),
+    };
+  });
+}
+
+function isSeparateOlderQuoteNote(note: string, prices: ReturnType<typeof implementationPrices>): boolean {
+  const status = SEPARATE_PAST_QUOTE_NOTE.exec(note);
+  if (status) return !quoteCannotSupplyCost(status.groups?.reason ?? '', true);
+
+  const [price] = prices;
+  if (prices.length !== 1 || !price.attribution || !OLDER_QUOTE_REFERENCE.test(price.attribution)) return false;
+  // A price and its withdrawal can share one sentence. Keep checking any text
+  // outside that evidence for a separate invalidation of the current quote.
+  const remainder = price.beforeQuote + price.afterQuote.replace(PRICED_QUOTE_STATUS, '');
+  return !quoteCannotSupplyCost(remainder, true);
+}
+
+export function readQuotedImplementationCost(text: string): number | null {
+  const notes = splitTopLevel(text, QUOTE_NOTE_SEPARATOR).flatMap(sentences).map(note => ({
+    note, prices: implementationPrices(note),
+  }));
+  const amounts = new Set<number>();
+  let confirmed = false;
+  for (const [index, { note, prices }] of notes.entries()) {
+    // An invalidated document cannot add an amount or disqualify a separately supported fee.
+    if (quoteCannotSupplyCost(note, true) || SEPARATE_PRICE_EXAMPLE.test(note)) continue;
+    for (const { amount, attribution, afterPrice, afterQuote } of prices) {
+      if (RECURRING_CHARGE.test(afterPrice) || (attribution && PRICED_QUOTE_STATUS.test(afterQuote))) continue;
+      const currentQuote = attribution && CURRENT_QUOTE.test(attribution);
+      // A pronoun in the adjoining note can refer back to the priced quote. Across intervening
+      // notes, require the withdrawal to name the quote or fee. An explicitly older quote is separate.
+      const invalidated = notes.slice(index + 1).some(({ note: laterNote, prices: laterPrices }, offset) => {
+        if (currentQuote && isSeparateOlderQuoteNote(laterNote, laterPrices)) return false;
+        if (attribution && laterPrices.length === 1 && !laterPrices[0].attribution && SEPARATE_PRICE_EXAMPLE.test(laterNote)) {
+          return quoteCannotSupplyCost(laterPrices[0].afterPrice, offset === 0);
+        }
+        return quoteCannotSupplyCost(laterNote, offset === 0, Boolean(currentQuote));
+      });
+      if (invalidated) continue;
+      amounts.add(amount);
+      if (attribution) confirmed = true;
+    }
+  }
+  const [amount] = amounts;
+  return confirmed && amounts.size === 1 && Number.isFinite(amount) ? amount : null;
+}
 
 export function readRoiMetrics(text: string): { quotedMetrics: string; avoidedCostLines: string } {
   const quoted: string[] = [];

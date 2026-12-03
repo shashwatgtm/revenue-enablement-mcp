@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isMissing, missingInput, requiredInputMessages } from './missing-input.ts';
 import { guardInputs, holdBuyerCopy } from './input-evidence.ts';
 import { withReadingGuide } from './reader-actions.ts';
 import { regionNotes } from './region-reader.ts';
@@ -52,7 +53,7 @@ import { answerBlocker, blockerLines, dealBlockerLines, blockerShort, roleFor, R
 import { buildAccountPlan } from './rw1-account.ts';
 import { buildMutualActionPlan } from './rw1-map.ts';
 import { concernOf, type ConcernId } from './concern-types.ts';
-import { buildRoiStructure, readRoiMetrics } from './rw1-roi.ts';
+import { buildRoiStructure, readQuotedImplementationCost, readRoiMetrics } from './rw1-roi.ts';
 import type { Deps as Rw1Deps } from './rw1-common.ts';
 import { buildDemoScript } from './rw-demo.ts';
 import { buildChampionKit } from './rw-champion.ts';
@@ -457,7 +458,7 @@ const tools: Record<string, Tool> = {
         },
         known_metrics: {
           type: 'string',
-          description: "Metrics the prospect shared, or results you can quote. Listed as reference points, never as the buyer's figures; to turn the buyer's figures into the value, give current annual cost and expected improvement percent, or annual value estimate. Format is text. For example, \"median approval time measured monthly\"."
+          description: "List prospect metrics or quoted results as reference points. For the first-year investment, also include the one-time implementation cost in USD from the current signed or approved quote. Keep its amount and quote status together. The buyer's value comes from current annual cost and expected improvement percent, or annual value estimate. Format is text."
         },
         current_annual_cost: {
           type: 'number',
@@ -1105,8 +1106,8 @@ function executeDealStrategyCoach(args: Record<string, unknown>): string {
   const dealName = (args.deal_name as string) || 'Deal';
   const dealValue = typeof args.deal_value === 'number' ? dealMoney(args.deal_value, args) : undefined;
   const dealStage = (args.deal_stage as string) || 'discovery';
-  const daysInStage = (args.days_in_stage as number) || 0;
-  const championStatus = (args.champion_status as string) || 'no_champion';
+  const daysInStage = args.days_in_stage as number | undefined;
+  const championStatus = args.champion_status as string | undefined;
   const economicBuyer = (args.economic_buyer as string) || '';
   const competitors = (args.competitors as string) || '';
   const blockers = (args.blockers as string) || '';
@@ -1143,7 +1144,7 @@ function executeDealStrategyCoach(args: Record<string, unknown>): string {
   } else if (championStatus === 'potential_champion') {
     healthScore += 0;
     healthFactors.push('Note: Champion not confirmed');
-  } else {
+  } else if (championStatus === 'no_champion') {
     healthScore -= 20;
     healthFactors.push('High risk: No champion identified');
   }
@@ -1184,10 +1185,10 @@ function executeDealStrategyCoach(args: Record<string, unknown>): string {
   };
   
   const threshold = stageDaysThreshold[dealStage] || 21;
-  if (daysInStage > threshold * 2) {
+  if (daysInStage !== undefined && daysInStage > threshold * 2) {
     healthScore -= 15;
     healthFactors.push(`High risk: ${daysInStage} days in stage (more than 2x this tool's example threshold for the stage) ${EXAMPLE}`);
-  } else if (daysInStage > threshold) {
+  } else if (daysInStage !== undefined && daysInStage > threshold) {
     healthScore -= 5;
     healthFactors.push(`Note: ${daysInStage} days in stage (above this tool's example threshold for the stage)`);
   }
@@ -1226,6 +1227,19 @@ function executeDealStrategyCoach(args: Record<string, unknown>): string {
   }
   // Stop-the-harm S6 (22 Nov 2026): never "Healthy" while any high-risk flag is present.
   if (healthStatus === 'Healthy' && healthFactors.some(f => /^High risk:/.test(f))) healthStatus = closePassed ? 'Needs Attention: re-date it' : 'Needs Attention';
+
+  const healthGaps = [
+    !championStatus && missingInput('champion_status', 'the confirmed status of your deal champion'),
+    !args.economic_buyer_engagement && !economicBuyer && missingInput('economic_buyer_engagement', 'whether the budget owner is engaged'),
+    daysInStage == null && missingInput('days_in_stage', 'the number of days the deal has been in this stage'),
+    !args.incumbent_status && !competitors && missingInput('incumbent_status', 'whether the buyer is already using an alternative'),
+    !args.blocker_status && !blockers && missingInput('blocker_status', 'whether any blocker is known'),
+  ].filter(Boolean);
+  const healthAssessment = healthGaps.length
+    ? healthGaps.join('\n\n')
+    : `### Health Score: ${healthScore}/100 (${healthStatus})
+
+*Set by this tool's rule: a base score adjusted for champion status, economic buyer, days in stage, competitors and blockers (the factors below).*`;
 
   // Stage-specific strategies
   const stageStrategies: Record<string, string> = {
@@ -1500,9 +1514,7 @@ ${sectorNotes(dealCtx.v)}
 | **Target Close** | ${closeDate || 'Not set'} |
 | **Solution** | ${(args.your_solution as string) || NOT_SUPPLIED} |
 
-### Health Score: ${healthScore}/100 (${healthStatus})
-
-*Set by this tool's rule: a base score adjusted for champion status, economic buyer, days in stage, competitors and blockers (the factors below).*
+${healthAssessment}
 
 **Health Factors:**
 ${healthFactors.map(f => `- ${f}`).join('\n')}
@@ -1511,7 +1523,7 @@ ${healthFactors.map(f => `- ${f}`).join('\n')}
 
 ${[
     `- **Stage:** ${dealStage}${hasValue(args.days_in_stage) ? `, ${daysInStage} days in this stage` : ''}${dealValue ? `, worth ${dealValue}` : ''}.`,
-    `- **Champion:** ${championStatus === 'no_champion' ? 'none yet. Finding one comes before anything else.' : championStatus === 'potential_champion' ? 'a potential champion. Test them: do they have access to the buyer and a reason to push?' : championStatus === 'confirmed_champion' ? 'confirmed. Give them the material to sell internally.' : 'several contacts engaged (multi-threaded). Keep each one informed.'}`,
+    `- **Champion:** ${championStatus === 'no_champion' ? 'none yet. Finding one comes before anything else.' : championStatus === 'potential_champion' ? 'a potential champion. Test them: do they have access to the buyer and a reason to push?' : championStatus === 'confirmed_champion' ? 'confirmed. Give them the material to sell internally.' : championStatus === 'multi_threaded' ? 'several contacts engaged (multi-threaded). Keep each one informed.' : 'status unconfirmed. Ask who advocates for the decision.'}`,
     `- **Economic buyer:** ${economicBuyer ? economicBuyer : `unknown.${dealCtx.v ? ` In ${dealCtx.v.name}, ${lowerFirstIfCommon(dealCtx.v.committee.split(';')[0])}.` : ''}`}`,
     compItems.length ? `- **Competition:** ${compItems.length} named (${joinList(compItems.map((c) => clip(c, 60)))}). Each is a row in the competitive table below.` : '- **Competition:** none named. Ask what they do today, including doing it by hand.',
     (blockerPresent || (blockers?.trim() && args.blocker_status !== 'none' && blockerRead.state !== 'negated')) ? `- **Blockers:** ${splitItems(blockers).length} typed. Each is answered below; answer them in the proposal before the buyer has to ask.` : '- **Blockers:** none typed. Ask what could stop this deal and write the answers down.',
@@ -1529,7 +1541,7 @@ ${specificRecs}
 ## Immediate Actions
 
 ### Next 24-48 Hours
-${championStatus === 'no_champion' ? '1. **Identify champion** (high priority): Cannot win without one' : championStatus === 'potential_champion' ? '1. **Confirm your potential champion** (medium priority): test them before you rely on them' : '1. Done: champion identified. Keep them engaged'}
+${championStatus === 'no_champion' ? '1. **Identify champion** (high priority): Cannot win without one' : championStatus === 'potential_champion' ? '1. **Confirm your potential champion** (medium priority): test them before you rely on them' : championStatus ? '1. Done: champion identified. Keep them engaged' : '1. Confirm the status of your deal champion.'}
 ${!economicBuyer ? '2. **Find economic buyer** (high priority): Who controls budget?' : buyerEngaged ? '2. Economic buyer engagement supplied. Confirm the acceptance conditions.' : '2. **Confirm economic buyer engagement**: A named title does not establish participation or approval authority.'}
 3. **${buyerEngaged ? 'Advance the deal' : 'Confirm the buyer before committing'}**: ${!buyerEngaged ? 'Confirm the decision maker, participation and acceptance conditions before a commercial commitment. ' : ''}${nextSteps || (blockerPresent ? `Answer ${splitItems(blockers).length === 1 ? 'the blocker' : `the ${splitItems(blockers).length} blockers`} in writing and agree a date to review the answers with the buyer` : 'Schedule the next meeting with a clear agenda')}
 4. **Update CRM**: Document all new information
@@ -1625,6 +1637,10 @@ function executeRoiBusinessCaseBuilder(args: Record<string, unknown>): string {
     return notes && structure.includes('\n## What you gave') ? structure.replace('\n## What you gave', `\n${notes}\n\n## What you gave`) : structure;
   }
 
+  if (!priceGiven) {
+    return `# ROI Business Case: ${customerName}\n\nAnnual value from ${userValueText}.\n\n${missingInput('solution_price', 'the annual solution price in US dollars for the same scope')}`;
+  }
+
   const { quotedMetrics, avoidedCostLines } = readRoiMetrics(knownMetrics);
   const metricsSection = quotedMetrics ? `### Customer-Provided Metrics\n${quotedMetrics}\n` : '';
   const costNote = avoidedCostLines ? `\n${avoidedCostLines}\n` : '';
@@ -1686,15 +1702,11 @@ function executeRoiBusinessCaseBuilder(args: Record<string, unknown>): string {
   const noSizeData = !revenueGiven && !employeesGiven;
   const NOT_COMPUTED = 'not computed: needs annual revenue or employee count';
   const revenueCell = revenueGiven
-    ? (revenueIsZero ? '$0 (your input)' : `${money(annualRevenue)} (your input)`)  // run 19 (ledger B16-18): every given value is labelled
-    : employeesGiven
-      ? `${money(estimatedRevenue)}, estimated from your employee count ${EXAMPLE}`
-      : NOT_SUPPLIED;
+    ? (revenueIsZero ? '$0 (your input)' : `${money(annualRevenue)} (your input)`)
+    : NOT_SUPPLIED;
   const employeesCell = employeesGiven
     ? (employeesIsZero ? '0 (your input)' : `${fmt(employeeCount)} (your input)`)
-    : revenueGiven
-      ? `${fmt(estimatedEmployees)}, estimated from your annual revenue ${EXAMPLE}`
-      : NOT_SUPPLIED;
+    : NOT_SUPPLIED;
   const revenueValueCell = (n: number) => (noSizeData ? NOT_COMPUTED : `**${money(n)}** ${EXAMPLE}`);
 
   // Generate ROI calculations based on value driver
@@ -1814,7 +1826,7 @@ ${EXAMPLES}
   }
 
   // Calculate ROI metrics
-  const investment = priceGiven ? solutionPrice : totalValue * 0.1; // Assume 10% of value if price not supplied (omitted or null)
+  const investment = solutionPrice;
   const roi = ((totalValue - investment) / investment) * 100;
   const paybackMonths = (investment / totalValue) * 12;
   const threeYearValue = totalValue * 3;
@@ -1844,25 +1856,30 @@ ${EXAMPLES}
   const roiSummary = priceIsZero || (valueIsZeroFromInput && !priceGiven) ? `- **ROI:** ${byInvestment('')}` : `- **${roi.toFixed(0)}%** ROI`;
   const paybackSummary = priceIsZero || valueIsZeroFromInput || totalValue <= investment ? `- **Payback:** ${byValue('')}` : `- **${paybackMonths.toFixed(1)} months** payback`;
   const sizeText = companySize === 'smb' ? 'SMB' : companySize.replace(/_/g, ' ');
-  const benchmarkText = !args.industry
-    ? 'Technology (no industry supplied)'
-    : benchmarks[industry]
-      ? industry
-      : `Technology (your industry "${industry}" matched none of the built-in sets: ${Object.keys(benchmarks).join(', ')})`;
   const confidenceText = userValue !== null
     ? `${confidenceLevel}: the value comes from your own figures (${userValueText}); confirm them with the buyer`
     : `${confidenceLevel}: the value figures rest on example assumptions, not on the customer's data${knownMetrics ? '. The metrics you supplied are listed below; add current annual cost and expected improvement percent (or annual value estimate) to turn them into the value' : ''}`;
   const exampleOnly = userValue === null;
   const VL = exampleOnly ? ` ${EXAMPLE}` : '';
-  const timelineText = `${implementationTimeline}${args.implementation_timeline ? '' : ` ${EXAMPLE}`}`;
+  const timelineText = hasValue(args.implementation_timeline) ? implementationTimeline : 'not supplied';
   const ignoredInputs = [currentProcess ? 'current process' : '', knownMetrics ? 'known metrics' : ''].filter(Boolean).join(' and ');
   // Without a price, the investment is a share of the value, so it cannot be shown when no value is computed
   const invCell = (n: number) => (priceSupplied || valueComputed ? `${money(n)}` : nc);
   // Run 18 D65 (display only; every calculation above keeps full precision): the printed totals are sums or differences of the
   // printed parts: Year 1 Total Investment = Solution Cost + Implementation, Total Quantified Value = the printed value parts
   // (one part, or four in "multiple" mode), Net Annual Benefit = Total Quantified Value - Annual Investment.
-  const implementationYear1 = wholeDollars(investment * 0.15);
-  const year1Total = printedSum([investment, implementationYear1]);
+  const implementationYear1 = readQuotedImplementationCost(knownMetrics);
+  const year1Total = implementationYear1 === null ? null : printedSum([investment, implementationYear1]);
+  const implementationGap = implementationYear1 === null
+    ? '\n\n' + missingInput('implementation cost', 'the one-time implementation cost in USD and the signed or approved quote it comes from, together in known metrics')
+    : '';
+  const contextGaps = [
+    ['company_size', 'the actual company size'],
+    ['annual_revenue', 'the actual annual revenue in US dollars'],
+    ['employee_count', 'the actual number of employees'],
+    ['implementation_timeline', 'the implementation timeline you agreed'],
+  ].filter(([key]) => isMissing(args[key])).map(([key, instruction]) => missingInput(key, instruction));
+  const contextNotes = contextGaps.length ? '\n\n' + contextGaps.join('\n\n') : '';
   const printedValue = printedSum(valueParts);
   const printedNet = printedSum([printedValue, -investment]);
 
@@ -1876,11 +1893,11 @@ ${consistencyHold}*Your inputs are shown as you gave them. Every other figure co
 |--------|-------|
 | **Customer** | ${(args.customer_name as string) || NOT_SUPPLIED} |
 | **Industry** | ${(args.industry as string) || NOT_SUPPLIED} |
-| **Company Size** | ${args.company_size ? sizeText : `${NOT_SUPPLIED} (treated as ${sizeText})`} |
-| **${revenueGiven ? '' : 'Est. '}Annual Revenue** | ${revenueCell} |
-| **${employeesGiven ? '' : 'Est. '}Employees** | ${employeesCell} |
+| **Company Size** | ${args.company_size ? sizeText : NOT_SUPPLIED} |
+| **Annual Revenue** | ${revenueCell} |
+| **Employees** | ${employeesCell} |
 | **Solution** | ${yourSolution} |
-| **Confidence Level** | ${confidenceText} |
+| **Confidence Level** | ${confidenceText} |${contextNotes}
 
 ---
 
@@ -1889,8 +1906,8 @@ ${consistencyHold}*Your inputs are shown as you gave them. Every other figure co
 | Investment | Year 1 | Year 2 | Year 3 |
 |------------|--------|--------|--------|
 | **Solution Cost**${priceSupplied ? '' : ` (${NOT_SUPPLIED}) ${EXAMPLE}`} | ${priceIsZero ? '$0 (your input)' : invCell(investment)} | ${priceIsZero ? '$0 (your input)' : invCell(investment)} | ${priceIsZero ? '$0 (your input)' : invCell(investment)} |
-| **Implementation** ${EXAMPLE} | ${invCell(implementationYear1)} | ${invCell(0)} | ${invCell(0)} |
-| **Total Investment** | ${invCell(year1Total)} ${EXAMPLE} | ${invCell(investment)} | ${invCell(investment)} |
+| **Implementation** | ${implementationYear1 === null ? 'MISSING' : invCell(implementationYear1)} | ${invCell(0)} | ${invCell(0)} |
+| **Total Investment** | ${year1Total === null ? 'MISSING' : invCell(year1Total)} | ${invCell(investment)} | ${invCell(investment)} |${implementationGap}
 
 ---
 
@@ -1929,8 +1946,7 @@ ROI and three-year net value use the recurring annual price and leave out one-ti
 ### Key Assumptions
 1. Implementation timeline: ${timelineText}
 2. Full value realization: 6-12 months post-implementation ${EXAMPLE}
-3. Benchmark set used for hourly labor cost and revenue per employee: ${benchmarkText}
-4. Company size multiplier: ${sizeMultiplier}x (${sizeText}), ${revenueGiven && employeesGiven ? 'not used here, because revenue and employees were both supplied' : `used only to estimate revenue or employees that were not supplied ${EXAMPLE}`}
+3. Benchmarks for labor cost, revenue and company size do not enter this calculation.
 
 ${currentProcess ? `### Current State\n${currentProcess}\n` : ''}
 
@@ -3696,14 +3712,8 @@ function checkRequiredInputs(name: string, args: Record<string, unknown> | undef
   if (!tool) {
     return `Unknown tool: ${escapeText(String(name))}. Available tools: ${Object.keys(tools).map(readerLabel).join(', ')}.`;
   }
-  const required = tool.inputSchema.required ?? [];
-  // Run 16 R16-10 (rule B52): a required text (a string with no fixed list of choices) that is empty or only whitespace counts as missing.
-  const props = ((tool.inputSchema as { properties?: Record<string, { type?: string; enum?: unknown[] }> }).properties ?? {});
-  const blankText = (key: string) => typeof args?.[key] === "string" && (args[key] as string).trim() === "" && props[key]?.type === "string" && !Array.isArray(props[key]?.enum);
-  const missing = required.filter((key) => args?.[key] === undefined || args?.[key] === null || blankText(key));
-  if (missing.length > 0) {
-    return `Missing required input for ${readerLabel(name)}: ${missing.map(readerLabel).join(', ')}. Provide ${missing.length === 1 ? 'it' : 'them'} and call the tool again.`;
-  }
+  const missing = requiredInputMessages(args, tool.inputSchema);
+  if (missing.length) return missing.join('\n\n');
   // Decision N2 (run 6) and run 7: schema limits at any depth, choices, money text and single amounts.
   const problems: string[] = [];
   if (args) {

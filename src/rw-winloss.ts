@@ -1,3 +1,4 @@
+import { missingInput } from './missing-input.ts';
 import { isPlaceholder } from './input-evidence.ts';
 import { outcomeReading } from './text-signals.ts';
 // Run 22 (writer rev-w3): win_loss_analyzer, rewritten. The product the user named is kept in the title, the write-up and the inputs table;
@@ -96,6 +97,11 @@ Confirm the buyer's actual decision and correct the selected outcome or notes be
   const P = productOf(solution, D);
   const name = P.name || P.ref;
   const isPortfolio = analysisType === 'deal_portfolio' || analysisType === 'loss_pattern';
+  if (isPortfolio && !multiple) return missingInput('multiple_deals', 'the observed outcome and evidence for each deal to compare');
+  const outcomeGap = analysisType === 'single_deal' && !outcome && lossRead.state !== 'affirmed'
+    ? missingInput('deal_outcome', 'the actual decision the buyer made') + '\n\n'
+    : '';
+
   const days = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'day' : 'days'}`;
   const q = (s: string) => `"${s.trim().replace(/^["“”]|["“”]$/g, '').replace(/[.]$/, '')}"`;
   const lowerRole = (t: string) => t.replace(/\b([A-Z])([a-z]+)\b/g, (_m, a, b) => `${a.toLowerCase()}${b}`);
@@ -369,5 +375,5 @@ Confirm the buyer's actual decision and correct the selected outcome or notes be
   const title = analysisType === 'single_deal' ? 'Win/Loss Analysis: Single Deal' : analysisType === 'competitor_analysis' ? 'Competitive Win/Loss Analysis' : analysisType === 'loss_pattern' ? 'Loss Pattern Analysis' : 'Deal Portfolio Analysis';
   const heading = P.name || P.label ? `# ${title}: ${P.name || P.label}` : `# ${title}`;
   void clip;
-  return `${heading}\n\n${ctx.line}\n\n## Write-up\n\n${para.join('\n\n')}\n\n${qBlock}${sectorBlock}${given}${sharpen.length ? `\n${sharpenBlock}` : ''}`.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+  return `${heading}\n\n${outcomeGap}${ctx.line}\n\n## Write-up\n\n${para.join('\n\n')}\n\n${qBlock}${sectorBlock}${given}${sharpen.length ? `\n${sharpenBlock}` : ''}`.replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
 }

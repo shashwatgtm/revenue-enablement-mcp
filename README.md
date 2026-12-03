@@ -121,7 +121,7 @@ Tool names and input formats were checked against `tools/list` of revenue-enable
 | `annual_revenue` | No | number (0 or more) | Customer annual revenue |
 | `employee_count` | No | number (0 or more) | Number of employees |
 | `solution_price` | No | number (0 or more) | Annual cost of your solution |
-| `known_metrics` | No | string | Metrics the prospect shared. Shown in the output; to turn them into the value, give current_annual_cost and expected_improvement_percent, or annual_value_estimate |
+| `known_metrics` | No | string | Metrics or quoted results to use as reference points. For the first-year investment, include the one-time implementation cost in USD from the current signed or approved quote. To calculate value, provide `current_annual_cost` and `expected_improvement_percent`, or `annual_value_estimate`. |
 | `current_annual_cost` | No | number (0 or more) | Optional: what the problem or the current process costs the buyer a year, in dollars (their figure) |
 | `expected_improvement_percent` | No | number (0 to 100) | Optional: the share of that annual cost the buyer expects to save, in percent (their figure) |
 | `annual_value_estimate` | No | number (0 or more) | Optional: the buyer's own estimate of the annual value in dollars; used as the value when given |

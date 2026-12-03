@@ -507,7 +507,7 @@ async function readWikidata(name, domain, deadline) {
         return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [], candidates: [] };
     }
 }
-async function readGleif(name, lei, country, deadline) {
+async function readGleif(name, lei, country, deadline, wdLabel = '') {
     const fetched_at = nowIso();
     const base = { id: 'gleif', name: SOURCE_NAMES.gleif, fetched_at };
     try {
@@ -527,7 +527,14 @@ async function readGleif(name, lei, country, deadline) {
         const pool = active.length ? active : recs;
         const iso2 = country ? COUNTRY_ISO[country.toLowerCase()] : undefined;
         const inCountry = iso2 ? pool.filter(r => r.attributes.entity.headquartersAddress?.country === iso2 || r.attributes.entity.legalAddress?.country === iso2) : [];
-        const pick = lei ? pool[0] : inCountry.length === 1 ? inCountry[0] : !iso2 && pool.length === 1 ? pool[0] : undefined;
+        // a name match is used only when something confirms it: the Wikidata LEI, one match in the Wikidata country,
+        // or one match whose name equals the Wikidata item that was matched by the company's own website
+        const wdSame = Boolean(wdLabel) && (0, exports.normStrict)(wdLabel) === (0, exports.normStrict)(name);
+        const pick = lei ? pool[0] : inCountry.length === 1 ? inCountry[0] : !iso2 && wdSame && pool.length === 1 ? pool[0] : undefined;
+        if (!pick && !iso2 && pool.length === 1) {
+            const c = pool[0].attributes;
+            return { status: { ...base, state: 'not_found', detail: `one legal entity has this name (${cleanText(c.entity.legalName.name)}, ${c.entity.legalAddress?.country || 'country not given'}, LEI ${c.lei}) but nothing confirms it is this company, so it is not used` }, facts: [] };
+        }
         if (!pick)
             return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y is' : 'ies are'} named ${name}${iso2 ? ` but ${inCountry.length === 0 ? 'none' : inCountry.length} in ${iso2}` : ' and the country is not known'}; not matched, to avoid the wrong company` }, facts: [] };
         const a = pick.attributes;
@@ -542,7 +549,7 @@ async function readGleif(name, lei, country, deadline) {
         add('Registered headquarters (city, country)', [hq?.city, hq?.country].filter(Boolean).join(', '));
         add('Entity status', `${a.entity.status || 'not given'}; LEI registration ${a.registration.status || 'not given'}${a.registration.initialRegistrationDate ? ', first registered ' + (0, exports.dayOf)(a.registration.initialRegistrationDate) : ''}`);
         const others = recs.length - 1;
-        return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${lei ? ' (the LEI listed in Wikidata)' : iso2 ? ` by legal name and country ${iso2}` : ' by legal name only'}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
+        return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${lei ? ' (the LEI listed in Wikidata)' : iso2 ? ` by legal name and country ${iso2}` : ' by legal name, matching the Wikidata item for this website'}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
     }
     catch (err) {
         return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] };
@@ -626,7 +633,7 @@ async function secTickers(deadline) {
     tickerCache = { at: Date.now(), rows: Object.values(r.json).map(x => ({ cik: String(x.cik_str), ticker: x.ticker, title: x.title })) };
     return tickerCache.rows;
 }
-async function readSec(name, cikIn, ticker, deadline, domain = '') {
+async function readSec(name, cikIn, ticker, deadline, domain = '', wdLabel = '', wdCountry = '') {
     const fetched_at = nowIso();
     const base = { id: 'sec', name: SOURCE_NAMES.sec, fetched_at };
     try {
@@ -655,7 +662,10 @@ async function readSec(name, cikIn, ticker, deadline, domain = '') {
         const s = sub.json;
         if (nameOnly) {
             const site = normaliseDomain(String(s.website || ''));
-            if (!domain || !site || !(site === domain || site.endsWith('.' + domain) || domain.endsWith('.' + site))) {
+            const siteOk = Boolean(domain && site && (site === domain || site.endsWith('.' + domain) || domain.endsWith('.' + site)));
+            // or: the Wikidata item matched by the company's own website has the same name and is a US company
+            const wdOk = Boolean(wdLabel) && (0, exports.normStrict)(wdLabel) === (0, exports.normStrict)(s.name) && /united states/i.test(wdCountry);
+            if (!siteOk && !wdOk) {
                 return { status: { ...base, state: 'not_found', detail: `an SEC registrant named ${cleanText(s.name)} (CIK ${cik}) exists, but nothing ties it to ${domain || name} (no matching website, CIK or ticker), so it is not used` }, facts: [], filings: [] };
             }
         }
@@ -742,8 +752,9 @@ async function companyLookup(req) {
             siteP = readWebsite(domain, pages, deadline);
     }
     const label = name || (wd.facts[0]?.value || '').split(':')[0];
-    const gleifP = label || wd.lei ? readGleif(label, wd.lei, wd.country, deadline) : null;
-    const secP = req.sec !== false && (label || wd.cik) ? readSec(label, wd.cik, req.ticker || wd.ticker, deadline, domain) : null;
+    const wdLabel = wd.status.state === 'found' ? (wd.facts[0]?.value || '').split(':')[0] : '';
+    const gleifP = label || wd.lei ? readGleif(label, wd.lei, wd.country, deadline, wdLabel) : null;
+    const secP = req.sec !== false && (label || wd.cik) ? readSec(label, wd.cik, req.ticker || wd.ticker, deadline, domain, wdLabel, wd.country || '') : null;
     const [site, gleif, sec, gdelt] = await Promise.all([
         siteP ?? Promise.resolve({ status: { id: 'website', name: SOURCE_NAMES.website, state: 'skipped', detail: 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] }),
         gleifP ?? Promise.resolve({ status: { id: 'gleif', name: SOURCE_NAMES.gleif, state: 'skipped', detail: 'no company name to search', fetched_at: nowIso() }, facts: [] }),

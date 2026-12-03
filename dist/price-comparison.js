@@ -4,103 +4,27 @@ exports.QUOTED_AMOUNT = void 0;
 exports.rivalQuoteFromLeverage = rivalQuoteFromLeverage;
 exports.currentCompetitorPrice = currentCompetitorPrice;
 exports.readPriceComparison = readPriceComparison;
-// A free-text percentage is not a price gap unless its own clause compares prices.
-// Unknown or mixed quote bases stay unknown; the frozen deal_value field has no period.
-const dealtext_ts_1 = require("./dealtext.js");
-const text_signals_ts_1 = require("./text-signals.js");
+const quote_evidence_ts_1 = require("./quote-evidence.js");
 exports.QUOTED_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY))\s*\d|\b\d[\d,.]*\s*(?:cents?|pence|dollars?|euros?|pounds?|rupees?)\b/i;
 const RIVAL = /\b(?:competitor|rival|incumbent|alternative vendor|another (?:vendor|supplier|provider))\b/i;
-const QUOTE = /\bquote[sd]?\b/i;
-const QUOTE_LABEL = String.raw `(?:(?:signed|written|current|annual|yearly|monthly)\s+)*quote`;
-const NAMED_VENDOR = String.raw `[\p{L}\p{N}][\p{L}\p{N}.&'’-]*(?:\s+[\p{L}\p{N}][\p{L}\p{N}.&'’-]*){0,4}`;
-const QUOTE_PRICE = new RegExp(String.raw `(?:${RIVAL.source}(?:['’]s)?\s+(?:${QUOTE_LABEL}(?:\s+from\s+${NAMED_VENDOR})?\s*(?::|\s(?:of|at|for|was|is))\s*|quoted\s+)|${QUOTE_LABEL}\s+from\s+(?:the\s+)?${RIVAL.source}\s+(?:of|at|for|was|is)\s+)(?:${exports.QUOTED_AMOUNT.source})`, 'iu');
-const NON_DEAL_PRICE = /\b(?:catalogu?e|rate card|list pric(?:e|ing)|price (?:sheet|list)|(?:sample|example|illustrative|indicative|hypothetical) (?:quote|pric(?:e|ing)|rate|proposal|estimate)|(?:as|for) (?:an? )?(?:example|illustration|demonstration)|(?:for|on) (?:an? |the )?(?:another|different|previous|prior) (?:deal|account|project|renewal|contract))\b/i;
-const NON_DEAL_REFERENCE = /^(?:that|this|it|(?:that|this|the) (?:amount|price|quote|figure))\s+(?:is|was|comes? from|came from|appears? in)\b/i;
-const ILLUSTRATIVE_REFERENCE = /\b(?:(?:just |only )?(?:an? (?:illustration|example|sample)|illustrative|hypothetical|indicative only))\b/i;
-const STALE_QUOTE = /\b(?:expired|lapsed|withdrawn|withdrew|rescinded|retracted|revoked|superseded|(?:quote|offer|price) (?:was |has been )?replaced|no longer (?:valid|current|available|honou?red)|out of date)\b/i;
-const HISTORICAL_QUOTE = /\b(?:last (?:week|month|quarter|year)|\d+ (?:days?|weeks?|months?|quarters?|years?) ago|(?:old|prior|previous|historical) (?:rival |competitor )?(?:quote|price|offer))\b/i;
-const QUOTE_ISSUE_YEAR = /\b(?:quoted|issued|dated|sent|received|quote|offer|price|rate)\b[^;\n]{0,100}?\b(?:in|on|from)\s+(?:(?:\d{1,2}\s+)?(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:\s+\d{1,2},?)?\s+)?((?:19|20)\d{2})\b/i;
-const RECONFIRMED_QUOTE = /\b(?:(?:still|remains?) (?:valid|current|in effect|open)|(?:reconfirmed|extended|renewed) (?:it|the (?:quote|offer|price))|valid (?:until|through) \d{4}-\d{2}-\d{2})\b/i;
-const QUOTE_REFERENCE = String.raw `(?:it|(?:the|this|that|same|their|its)\s+(?:(?:rival(?:['’]s)?|competitor(?:['’]s)?|original|written|signed|quoted)\s+)*(?:quote|offer|price|amount|rate))`;
-const QUOTE_FOLLOW_UP = new RegExp(String.raw `^(?:(?:but|however|since then)\b[,]?\s*)?${QUOTE_REFERENCE}\b`, 'i');
-const ORIGINAL_QUOTE_REFERENCE = /\b(?:the|this|that|their|its)\s+(?:(?:rival|competitor)\s+)?original\s+(?:(?:written|signed)\s+)*(?:quote|offer|price|amount|rate)\b/i;
-const QUOTE_SUBJECT = String.raw `${QUOTE_REFERENCE}(?:\s+(?:for|on)\s+(?:this|the same|the current)\s+(?:deal|rollout|renewal|project|deployment|migration|term|contract))?`;
-const QUOTE_OBJECT = String.raw `${QUOTE_REFERENCE}\b(?![\s-]+(?:review|approval|discussion|meeting|call|presentation)\b)`;
-const QUOTE_ACTION = String.raw `\b(?:(?:withdrew|withdrawn|rescinded|retracted|revoked|superseded|replaced|reconfirmed|extended|renewed|cancel|void|invalidate|call off)\s+${QUOTE_OBJECT}|call\s+${QUOTE_OBJECT}\s+off)\b`;
-const CANCELLATION = String.raw `(?:cancel(?:led|ed)|voided|invalidated|called\s+off)`;
-const VALIDITY_LINK = String.raw `(?:(?:is|was|has|had|been|became|become|declared|deemed|rendered|marked|now|already|currently)\s+)+`;
-const CURRENT_STATUS = String.raw `(?:valid|current|available|honou?red|in (?:effect|force))`;
-const INVALID_STATUS = String.raw `(?:${VALIDITY_LINK}(?:invalid|void|not\s+${CURRENT_STATUS}|${CANCELLATION})|(?:${VALIDITY_LINK})?no longer\s+${CURRENT_STATUS}|(?:isn['’]t|wasn['’]t)\s+(?:currently\s+)?${CURRENT_STATUS})`;
-const INVALID_QUOTE = new RegExp(String.raw `\b(?:${QUOTE_SUBJECT}\s+${INVALID_STATUS}|${CANCELLATION}\s+${QUOTE_OBJECT}|called\s+${QUOTE_OBJECT}\s+off)\b`, 'i');
-const DENIED_INVALID_QUOTE = String.raw `\b${QUOTE_SUBJECT}\s+(?:${VALIDITY_LINK})?(?:not|never|isn['’]t|wasn['’]t|hasn['’]t)\s+(?:${VALIDITY_LINK})?(?:invalid|void|${CANCELLATION})\b`;
-const QUOTE_STATUS_MENTION = new RegExp(`${QUOTE_ACTION}|${INVALID_QUOTE.source}|${DENIED_INVALID_QUOTE}`, 'gi');
-function quoteNotes(text) {
-    return (0, dealtext_ts_1.splitTopLevel)(text, /[;\n]/).flatMap(dealtext_ts_1.sentences);
-}
-function quoteStatusNote(text) {
-    return text.search(QUOTE_STATUS_MENTION) >= 0
-        || (QUOTE_FOLLOW_UP.test(text) && STALE_QUOTE.test(text));
-}
-function affirmsQuote(text) {
-    // Status phrases can contain a negated action while still referring to an existing quote.
-    return (0, text_signals_ts_1.readSignal)(text.replace(QUOTE_STATUS_MENTION, ' '), QUOTE).state === 'affirmed';
-}
-function staleQuote(evidence) {
-    const today = new Date().toISOString().slice(0, 10);
-    const isExpired = (text) => {
-        const deadline = text.match(/\b(?:valid (?:until|through)|expires on) (\d{4}-\d{2}-\d{2})\b/i)?.[1];
-        const status = text.replace(/\bhasn['’]t\b/gi, 'has not').replace(/\bhadn['’]t\b/gi, 'had not');
-        return Boolean(deadline && deadline < today) || (0, text_signals_ts_1.readSignal)(status, STALE_QUOTE, INVALID_QUOTE).matched.length > 0;
-    };
-    const isHistorical = (text) => {
-        const issueYear = text.match(QUOTE_ISSUE_YEAR)?.[1];
-        return HISTORICAL_QUOTE.test(text) || Boolean(issueYear && issueYear < today.slice(0, 4));
-    };
-    return evidence.some(isExpired)
-        || (evidence.some(isHistorical)
-            && !evidence.some(text => (0, text_signals_ts_1.readSignal)(text, RECONFIRMED_QUOTE).state === 'affirmed'));
-}
+const CURRENCY = String.raw `(?:[$€£₹]|(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY)\b)`;
+const NUMBER = String.raw `(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
+const AMOUNT = String.raw `(?:${CURRENCY}\s*${NUMBER}(?:\s*(?:k|m|thousand|million)\b)?|${NUMBER}\s+(?:cents?|pence|dollars?|euros?|pounds?|rupees?))`;
+const TERMS = String.raw `(?:\s+(?:annually|yearly|monthly|per (?:year|month|transaction|seat|user)|for (?:this |the |the current |the new )?(?:deal|renewal|rollout|migration|project|deployment|term|contract|subscription)))*`;
+const SELLER_RIVAL = String.raw `(?:the\s+)?(?:rival|competitor|incumbent|another (?:vendor|supplier|provider))`;
+const STATUS = String.raw `(?:(?:current|signed|approved)\s+)`;
+const RIVAL_CLAIM = new RegExp(String.raw `^(?:${SELLER_RIVAL}['’]s?\s+|${SELLER_RIVAL}\s+)?(?:${STATUS}?(?:written\s+)?(?:quote|offer)(?:\s+#[\w-]+)?(?:\s+from\s+${SELLER_RIVAL})?\s*(?::|of\b|at\b|is\b|was\b)|${SELLER_RIVAL}\s+quoted)\s+${AMOUNT}${TERMS}[.]?$`, 'i');
+const DIRECT_AMOUNT = new RegExp(String.raw `^${AMOUNT}${TERMS}[.]?$`, 'i');
+const DIRECT_COMPARISON = new RegExp(String.raw `^(?:(?:the )?(?:rival|competitor)(?:['’]s)?(?:\s+(?:annual|yearly|monthly))?(?:\s+(?:price|quote|pricing|offer))?\s+(?:is|was)\s+)?${NUMBER}\s*%\s+(?:lower|higher|cheaper|more expensive)(?:\s+than\s+(?:our|your)\s+(?:annual|yearly|monthly)\s+(?:price|quote|fee|cost|total)(?:\s+(?:of\s+|is\s+)?${AMOUNT})?)?[.]?$`, 'i');
 function rivalQuoteFromLeverage(value) {
     if (typeof value !== 'string')
         return '';
-    const notes = quoteNotes(value);
-    // A denial of the quote's existence is different from a denial that it was
-    // withdrawn. Leave status follow-ups to the status reader below.
-    const claims = notes.filter(text => QUOTE_PRICE.test(text) || !quoteStatusNote(text));
-    if (!affirmsQuote(claims.join('; ')))
-        return '';
-    if (notes.some(text => NON_DEAL_REFERENCE.test(text) && (NON_DEAL_PRICE.test(text) || ILLUSTRATIVE_REFERENCE.test(text))))
-        return '';
-    const quotes = [];
-    // A status note normally refers to the nearest preceding quote. An explicit
-    // reference to the original quote stays with the first priced quote.
-    const originalQuoteIndex = notes.findIndex(note => QUOTE_PRICE.test(note));
-    const originalFollowUps = [];
-    let followUps = [];
-    for (let index = notes.length - 1; index >= 0; index--) {
-        const note = notes[index];
-        if (!QUOTE_PRICE.test(note)) {
-            if (QUOTE_FOLLOW_UP.test(note) || quoteStatusNote(note)) {
-                (ORIGINAL_QUOTE_REFERENCE.test(note) ? originalFollowUps : followUps).push(note);
-            }
-            continue;
-        }
-        const statuses = index === originalQuoteIndex ? [...followUps, ...originalFollowUps] : followUps;
-        if (!note.includes('?') && !uncertainty.test(note) && !NON_DEAL_PRICE.test(note)
-            && affirmsQuote(note) && !staleQuote([note, ...statuses]))
-            quotes.push(note);
-        followUps = [];
-    }
-    // Keep discovery attached to one quote. With several amounts, this field
-    // cannot reliably distinguish prices, comparison budgets or cost components.
-    if (quotes.some(quote => quote.match(new RegExp(exports.QUOTED_AMOUNT.source, 'gi'))?.length !== 1))
-        return '';
-    return quotes.length === 1 ? quotes[0] : '';
+    return (0, quote_evidence_ts_1.readQuote)(value, note => RIVAL_CLAIM.test(note) && /\b(?:rival|competitor|incumbent|another)\b/i.test(note)
+        ? { value: note, current: /\b(?:current|signed|approved)\s+(?:written\s+)?(?:quote|offer)\b/i.test(note) } : null) ?? '';
 }
 function currentCompetitorPrice(value) {
-    // Dedicated fields may contain a bare amount or comparison. If the seller
-    // marks that evidence stale, hold it until they supply a current quote.
-    return staleQuote(quoteNotes(value)) ? '' : value;
+    return (0, quote_evidence_ts_1.readQuote)(value, note => DIRECT_AMOUNT.test(note) || DIRECT_COMPARISON.test(note) || RIVAL_CLAIM.test(note)
+        ? { value: note, current: true } : null) ?? '';
 }
 const unknown = () => ({ direction: 'unclear', percent: null, annualGap: null });
 const operational = /\b(?:handoff|escalation|uptime|downtime|availability|accuracy|conversion|retention|churn|margin|quality|utili[sz]ation|adoption|resolution|success|failure|error|win|latency|speed|discount|commission|interest|tax)\b/i;

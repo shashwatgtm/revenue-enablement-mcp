@@ -622,14 +622,18 @@ export function buildEmailSequence(args: Record<string, unknown>, D: Deps, foote
   if (!industry) sharpen.push('`target industry`: it would change the emails from the persona alone to the sector\'s own roles and measures.');
   if (!painText) sharpen.push('`specific pain point`: it would change email 1 from a question about the topic to the problem in your words, and give email 3 a second angle.');
   if (!valueText) sharpen.push('`key value prop`: it would change the emails from saying what the product is to saying what you aim for.');
-  if (!proofText) sharpen.push('`social proof` (a result, a customer quote or an award you may name): it would change emails 2, 3 and 5 from questions to quoted evidence; without it no email quotes a result or a customer.');
+  if (!proofText) {
+    const place = emails.length === 5 ? 'emails 2, 3 and 5' : 'the follow-up drafts';
+    sharpen.push(`\`social proof\` (a result, a customer quote or an award you may name): it would change ${place} from questions to quoted evidence; without it no email quotes a result or a customer.`);
+  }
   if (!ctaIn) sharpen.push('`call to action`: it would change the ask from a short call to your own wording.');
   if (!senderIn) sharpen.push(`\`sender context\` (your name and role): add your name and role before sending.`);
   const sharpenBlock = sharpen.length ? `\n\n## To sharpen this, give:\n\nWhat was not given, and what each input would change:\n\n${sharpen.map((x) => `- ${x}`).join('\n')}` : '';
 
-  const fixed = EMAIL_COUNTS[sequenceType] || emails.length;
-  const emailsText = args.num_emails !== undefined && args.num_emails !== null && args.num_emails !== '' ? (args.num_emails as number).toLocaleString('en-US') : `${fixed}`;
-  const fixedNote = args.num_emails !== undefined && args.num_emails !== null && args.num_emails !== '' ? `\n*This sequence type has ${fixed} emails and num emails is not used yet: add or remove emails to match the number you need.*` : '';
+  const requested = args.num_emails;
+  const fixedNote = typeof requested === 'number' && requested !== emails.length
+    ? `\n*Requested: ${requested} emails. This template produces ${emails.length}.*`
+    : '';
   const notes = ctx.v ? `\n\n---\n\n${sellerSw ? `### Sector notes: ${ctx.v.name}\n- The notes for this sector describe a software company's own customers, so they are left out for a buyer${indLow ? ` in ${indLow}` : ' in another industry'}.` : sectorBlock(ctx.v)}` : '';
   const solutionLine = solution.length <= 160 ? solution : P.label || clip(solution, 120);
   return `# ${TITLES[sequenceType] || sequenceType} Sequence
@@ -638,7 +642,7 @@ ${heldProof.length ? `**Evidence held:** Adverse or unconfirmed statements are n
 ## Target: ${persona ? `${persona}${indLow && !indInPersona ? ` in ${indLow}` : ''}` : indLow ? `buyers in ${indLow}` : 'not given'}
 ## Solution: ${solutionLine}
 ## Tone: ${tone}
-## Emails: ${emailsText}${fixedNote}
+## Emails: ${emails.length}${fixedNote}
 
 ${emails.join('\n\n---\n\n')}
 

@@ -1,6 +1,31 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.QUOTED_AMOUNT = void 0;
+exports.rivalQuoteFromLeverage = rivalQuoteFromLeverage;
+exports.currentCompetitorPrice = currentCompetitorPrice;
 exports.readPriceComparison = readPriceComparison;
+const quote_evidence_ts_1 = require("./quote-evidence.js");
+exports.QUOTED_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY))\s*\d|\b\d[\d,.]*\s*(?:cents?|pence|dollars?|euros?|pounds?|rupees?)\b/i;
+const RIVAL = /\b(?:competitor|rival|incumbent|alternative vendor|another (?:vendor|supplier|provider))\b/i;
+const CURRENCY = String.raw `(?:[$€£₹]|(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY)\b)`;
+const NUMBER = String.raw `(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
+const AMOUNT = String.raw `(?:${CURRENCY}\s*${NUMBER}(?:\s*(?:k|m|thousand|million)\b)?|${NUMBER}\s+(?:cents?|pence|dollars?|euros?|pounds?|rupees?))`;
+const TERMS = String.raw `(?:\s+(?:annually|yearly|monthly|per (?:year|month|transaction|seat|user)|for (?:this |the |the current |the new )?(?:deal|renewal|rollout|migration|project|deployment|term|contract|subscription)))*`;
+const SELLER_RIVAL = String.raw `(?:the\s+)?(?:rival|competitor|incumbent|another (?:vendor|supplier|provider))`;
+const STATUS = String.raw `(?:(?:current|signed|approved)\s+)`;
+const RIVAL_CLAIM = new RegExp(String.raw `^(?:${SELLER_RIVAL}['’]s?\s+|${SELLER_RIVAL}\s+)?(?:${STATUS}?(?:written\s+)?(?:quote|offer)(?:\s+#[\w-]+)?(?:\s+from\s+${SELLER_RIVAL})?\s*(?::|of\b|at\b|is\b|was\b)|${SELLER_RIVAL}\s+quoted)\s+${AMOUNT}${TERMS}[.]?$`, 'i');
+const DIRECT_AMOUNT = new RegExp(String.raw `^${AMOUNT}${TERMS}[.]?$`, 'i');
+const DIRECT_COMPARISON = new RegExp(String.raw `^(?:(?:the )?(?:rival|competitor)(?:['’]s)?(?:\s+(?:annual|yearly|monthly))?(?:\s+(?:price|quote|pricing|offer))?\s+(?:is|was)\s+)?${NUMBER}\s*%\s+(?:lower|higher|cheaper|more expensive)(?:\s+than\s+(?:our|your)\s+(?:annual|yearly|monthly)\s+(?:price|quote|fee|cost|total)(?:\s+(?:of\s+|is\s+)?${AMOUNT})?)?[.]?$`, 'i');
+function rivalQuoteFromLeverage(value) {
+    if (typeof value !== 'string')
+        return '';
+    return (0, quote_evidence_ts_1.readQuote)(value, note => RIVAL_CLAIM.test(note) && /\b(?:rival|competitor|incumbent|another)\b/i.test(note)
+        ? { value: note, current: /\b(?:current|signed|approved)\s+(?:written\s+)?(?:quote|offer)\b/i.test(note) } : null) ?? '';
+}
+function currentCompetitorPrice(value) {
+    return (0, quote_evidence_ts_1.readQuote)(value, note => DIRECT_AMOUNT.test(note) || DIRECT_COMPARISON.test(note) || RIVAL_CLAIM.test(note)
+        ? { value: note, current: true } : null) ?? '';
+}
 const unknown = () => ({ direction: 'unclear', percent: null, annualGap: null });
 const operational = /\b(?:handoff|escalation|uptime|downtime|availability|accuracy|conversion|retention|churn|margin|quality|utili[sz]ation|adoption|resolution|success|failure|error|win|latency|speed|discount|commission|interest|tax)\b/i;
 const component = /\b(?:setup|set-up|implementation|installation|onboarding|one-time|one time|upfront|deposit)\b/i;

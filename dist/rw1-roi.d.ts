@@ -17,5 +17,9 @@ export interface RoiStructureInput {
     ownCost: number | null;
     ownPct: number | null;
 }
+export declare function readRoiMetrics(text: string): {
+    quotedMetrics: string;
+    avoidedCostLines: string;
+};
 export declare function buildRoiStructure(args: Record<string, unknown>, i: RoiStructureInput, d: Deps): string;
 //# sourceMappingURL=rw1-roi.d.ts.map

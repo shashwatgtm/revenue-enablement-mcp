@@ -15,6 +15,15 @@ const dealtext_ts_2 = require("./dealtext.js");
 const say = (s) => s.replace(/"/g, "'");
 /** A step of the stock pilot plan, said by a champion on the buyer's side. */
 const own = (s) => s.replace(/\bthe buyer names\b/gi, 'we name').replace(/\bthe buyer's\b/gi, 'our').replace(/\bthe buyer\b/gi, 'we').replace(/\bbuyer's\b/gi, 'our').replace(/\bbuyer\b/gi, 'our team');
+const FIGURE_NUMBER = String.raw `[+\-−]?\d[\d,]*(?:\.\d+)?`;
+const RETURN_LABEL = String.raw `\b(?:ROI|return(?: on investment)?)\b`;
+const RETURN_VALUE = String.raw `(?:${FIGURE_NUMBER}\s*(?:%|percent\b|[x×](?!\w)|times?\b)|(?:[$€£₹]|\b(?:USD|EUR|GBP|INR))\s*${FIGURE_NUMBER})`;
+const PAYBACK_PERIOD = String.raw `\d+(?:\.\d+)?[ -]+(?:days?|weeks?|months?|years?)\b`;
+const FIGURE_LINK = String.raw `\s*(?:(?:[:=]|\b(?:is|was|of|at|in|within|about|around|estimated at|projected at)\b)\s*){0,3}`;
+const RETURN_FIGURE = new RegExp([
+    String.raw `${RETURN_LABEL}${FIGURE_LINK}${RETURN_VALUE}`, String.raw `${RETURN_VALUE}\s+${RETURN_LABEL}`,
+    String.raw `\bpayback\b${FIGURE_LINK}${PAYBACK_PERIOD}`, String.raw `${PAYBACK_PERIOD}\s+payback\b`,
+].join('|'), 'i');
 function buildChampionKit(args, d) {
     const given = (k) => (typeof args[k] === 'string' ? args[k].trim() : '');
     const assetType = given('asset_type') || 'executive_brief';
@@ -210,14 +219,18 @@ ${canRecommend ? 'The named owner must still confirm the value evidence and scop
     const askLine = `${canRecommend ? `approve ${P} at ${bud}` : `validate the business case for ${P}`} and the first step: ${stepFirst}`;
     const aim = outs[0] ? low(outs[0].head) : '';
     const claimNote = claimy ? `A figure with a label in brackets comes from the vendor's own pages or stories, as labelled. It is not measured at our company.` : '';
-    const quotedReturn = outClaims.find((c) => /\b(?:roi|return on investment|payback|return)\b/i.test(c.text));
-    const noReturn = annualValue && priceValue
-        ? `From the figures given: ${annualValue.raw} a year, against a price of ${priceValue.raw}. Confirm both are for the same period and in the same currency, then work out the return.`
-        : annualValue
-            ? `From the figures given: ${annualValue.raw} a year; a price is needed for a return.`
-            : quotedReturn
-                ? `The only return stated is the vendor's figure, "${(quotedReturn.text.match(/\d[\d,.]*\s*%?\s*(?:ROI|return on investment|payback[^,;]*|return[^,;]*)/i) || [(0, dealtext_ts_1.clip)(quotedReturn.text.replace(/[.]+$/, ''), 90)])[0].trim()}"; it is the vendor's figure and was not measured at our company, so no return of our own is stated here. Work out the return from our own cost figures and add it.`
-                : `No return figure is stated here, because none was given. Work out the return from our own cost figures and add it.`;
+    const suppliedReturn = [...outs.filter(o => !o.label).map(o => o.text), ...(0, dealtext_ts_1.splitTopLevel)(budgetContext, /[;\n]/)]
+        .flatMap(dealtext_ts_1.sentences).find(text => RETURN_FIGURE.test(text));
+    const quotedReturn = outs.find(o => o.label && RETURN_FIGURE.test(o.text));
+    const returnLine = suppliedReturn
+        ? `Return as supplied: ${suppliedReturn.replace(/(?:\\?\.)+$/, '')}. Confirm the source, period and cost basis with finance.`
+        : annualValue && priceValue
+            ? `From the figures given: ${annualValue.raw} a year, against a price of ${priceValue.raw}. Confirm both are for the same period and in the same currency, then work out the return.`
+            : annualValue
+                ? `From the figures given: ${annualValue.raw} a year; a price is needed for a return.`
+                : quotedReturn
+                    ? `The only return stated is the vendor's figure, "${(quotedReturn.text.match(/\d[\d,.]*\s*%?\s*(?:ROI|return on investment|payback[^,;]*|return[^,;]*)/i) || [(0, dealtext_ts_1.clip)(quotedReturn.text.replace(/[.]+$/, ''), 90)])[0].trim()}"; it is the vendor's figure and was not measured at our company, so no return of our own is stated here. Work out the return from our own cost figures and add it.`
+                    : `No return figure is stated here, because none was given. Work out the return from our own cost figures and add it.`;
     const outBullets = outs.map((o) => `- ${(0, rw_kit_ts_1.upFirst)(o.subs.length ? o.head : o.text)}${o.label ? ` (${o.label})` : ''}${o.subs.length && o.note ? ` (${o.note})` : ''}${o.subs.length ? `:\n${o.subs.map((x) => `  - ${(0, rw_kit_ts_1.upFirst)(x)}`).join('\n')}` : ''}`).join('\n');
     const altList = alts.length > 1 && alts.some((a) => /,|\band\b/i.test(a)) ? alts.join('; ') : (0, dealtext_ts_1.joinList)(alts);
     const altsSentence = alts.length ? `The alternatives we looked at are ${altList}.` : '';
@@ -286,7 +299,7 @@ ${canRecommend ? 'The named owner must still confirm the value evidence and scop
             overview ? `## What it is\n\n${overview}` : '',
             outs.length ? `## What we expect to get\n\n${outBullets}${claimNote ? `\n\n${claimNote}` : ''}` : '',
             alts.length ? `## What else we looked at\n\n${altsSentence}${aim ? ` I ${canRecommend ? 'recommend' : 'propose evaluating'} ${P}; the point that decides it is ${aim}.` : ''}` : '',
-            bud || annualValue ? `## What it costs\n\n${bud ? `${bud}. ` : ''}${noReturn}` : '',
+            bud || annualValue || suppliedReturn || quotedReturn ? `## What it costs\n\n${bud ? `${bud}. ` : ''}${returnLine}` : '',
             answers.length ? `## Questions you may have\n\n${qa(false)}` : "",
             `## Decision requested\n\nI am asking you to ${askLine}.`,
             stake, readerNotes, checks,
@@ -298,7 +311,7 @@ ${canRecommend ? 'The named owner must still confirm the value evidence and scop
             alts.length ? `## Where we are today\n\n${alts.length > 1 ? `The options in front of us are ${altList}.` : `The option in front of us is ${altList}.`}${aim ? ` What we want instead: ${aim}.` : ''}` : '',
             `## What we propose\n\n${overview || `We are proposing ${P}.`}`,
             outs.length ? `## What we expect to get\n\n${outBullets}${claimNote ? `\n\n${claimNote}` : ''}` : '',
-            `## What it costs\n\n${bud ? `${bud}. ` : 'No price has been given yet. '}${noReturn}`,
+            `## What it costs\n\n${bud ? `${bud}. ` : 'No price has been given yet. '}${returnLine}`,
             answers.length ? `## Questions I expect, and my answers\n\n${qa(true)}` : '',
             answers.length || sectorRisks.length ? `## Risks\n\n${riskBlock()}` : '',
             urg ? `## Why now\n\n${d.cap(urg)}.` : '',
@@ -320,7 +333,7 @@ ${canRecommend ? 'The named owner must still confirm the value evidence and scop
             `## Opening (2 minutes)\n\nSay: "I am here to ask for a decision on ${say(P)}.${aim ? ` The aim: ${say(aim)}.` : ''}"\n\nSay: "In the next 15 minutes: where we are today, what ${say(P)} is, what we expect to get, what it costs and what I am asking you to decide."`,
             `## Where we are today (3 minutes)\n\n${alts.length ? `Say: "${say(altsSentence)}"` : `Say: "I will tell you what we use today."`}\n\n${v ? `Say: "A decision like this is judged on ${say((0, dealtext_ts_1.joinList)(v.metrics.slice(0, 3)))}. I will put our own numbers against each."` : `Say: "I will put our own numbers against what we do today."`}`,
             `## What ${P} is (4 minutes)\n\n${overview ? `Say: "${say(overview)}"` : `Say: "We are looking at ${say(P)}."`}\n\n${outs.map((o, i) => `Say: "${i === 0 ? 'What we expect to get: ' : i === outs.length - 1 && outs.length > 1 ? 'And ' : 'Then '}${say(low(o.text))}${o.label ? ` (${say(o.label)})` : ''}."`).join('\n\n')}${claimNote ? `\n\nSay: "${say(claimNote)}"` : ''}`,
-            `## What it costs (4 minutes)\n\n${bud ? `Say: "The figure we have is ${say(bud)}."` : `Say: "No price has been given to me, so I will bring the full price in writing."`}\n\nNote: ${noReturn}`,
+            `## What it costs (4 minutes)\n\n${bud ? `Say: "The figure we have is ${say(bud)}."` : `Say: "No price has been given to me, so I will bring the full price in writing."`}\n\nNote: ${returnLine}`,
             `## The decision (2 minutes)\n\nSay: "I recommend that we go ahead with ${say(P)}.${urg ? ` The reason to move now: ${say(urg)}.` : ''}"\n\nSay: "If you agree, the first step is to ${say(stepFirst)}, and the last is to ${say(stepLast)}."`,
             answers.length ? `## Questions to expect\n\n${answers.map((x) => `### ${x.o}\n\nSay: "${say(x.a.say)}"`).join('\n\n')}` : '',
             checks, stake,
@@ -345,7 +358,7 @@ ${canRecommend ? 'The named owner must still confirm the value evidence and scop
             `## The proposal\n\n${overview || `We propose ${P}.`}`,
             outs.length ? `## What we expect\n\n${outBullets}${claimNote ? `\n\n${claimNote}` : ''}` : '',
             `## Investment\n\n${bud || 'No price has been given yet.'}`,
-            `## Return\n\n${noReturn}`,
+            `## Return\n\n${returnLine}`,
             urg ? `## Why now\n\n${d.cap(urg)}.` : '',
             answers.length ? `## Questions to settle first\n\n${answers.map((x) => `- ${x.o} ${x.a.say.split(/(?<=[.?!])\s+(?=[A-Z])/)[0]}`).join('\n')}` : '',
             `## The ask\n\n${d.cap(askLine)}.`,

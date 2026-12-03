@@ -21,6 +21,6 @@ export declare function sellerMarketStates(args: unknown): {
     kind: string;
     state: 'yes' | 'no' | 'unclear';
 }[];
-export declare function readRegionContext(args: unknown): RegionReading;
-export declare function regionNotes(args: unknown): string;
+export declare function readRegionContext(args: unknown, dealTitle?: string): RegionReading;
+export declare function regionNotes(args: unknown, dealTitle?: string): string;
 //# sourceMappingURL=region-reader.d.ts.map

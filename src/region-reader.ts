@@ -260,7 +260,7 @@ export function sellerMarketStates(args:unknown):{country:string|null;region:str
  return seen.found.filter(m=>m.clue.region!=='outside'&&['country','city','state','region'].includes(m.clue.kind)).map(m=>({country:m.clue.country||null,region:m.clue.region,kind:m.clue.kind,state:m.state}));
 }
 /** Dedicated market fields win; then the seller's own description; then deal context, which only counts when it names a place. */
-function chooseReading(f:Fragments,all:Clue[]):Scan {
+function chooseReading(f:Fragments,all:Clue[],dealTitle?:string):Scan {
  const explicit=scan(f.market.map(text=>marketText(text,all)),all);
  // Customer location alone is not evidence that the seller is selling there.
  // A dedicated market field wins over incidental locations in the description.
@@ -277,6 +277,12 @@ function chooseReading(f:Fragments,all:Clue[]):Scan {
   const any=scan(f.any.map(text=>marketText(text,all)),all);
   if(any.found.length)return{found:any.found,unresolved:[]};
  }
+ // A mutual action plan can use a place in its deal title when the deal context has no place.
+ if(dealTitle){
+  const title=scan([marketText(dealTitle,all)],all);
+  const found=title.found.filter(m=>['country','region','city','state'].includes(m.clue.kind));
+  if(found.length)return{found,unresolved:[]};
+ }
  return seller;
 }
 /** True when a supplied string field, other than names, people, rival evidence and quotes, affirmatively names a place. */
@@ -292,8 +298,8 @@ function namesAPlace(args:unknown):boolean {
   else if(value&&typeof value==='object')for(const [key,v]of Object.entries(value)){if(!IGNORE.has(keyOf(key)))visit(v,depth+1);}
  };visit(args);return named;
 }
-export function readRegionContext(args:unknown):RegionReading {
- const f=fragments(args),all=clues(),chosen=chooseReading(f,all);
+export function readRegionContext(args:unknown,dealTitle?:string):RegionReading {
+ const f=fragments(args),all=clues(),chosen=chooseReading(f,all,dealTitle);
  const regions:RegionMatch[]=[];
  for(const r of REGION_CHOICES){
   const mentions=chosen.found.filter(m=>m.clue.region===r.id);
@@ -323,8 +329,8 @@ export function readRegionContext(args:unknown):RegionReading {
  return{regions,unresolved_hints:[...new Set(chosen.unresolved)]};
 }
 /** Affirmative selling markets that are outside the six regions, by display name, in order of mention. */
-function outsideMarkets(args:unknown):string[] {
- const f=fragments(args),all=clues(),chosen=chooseReading(f,all);
+function outsideMarkets(args:unknown,dealTitle?:string):string[] {
+ const f=fragments(args),all=clues(),chosen=chooseReading(f,all,dealTitle);
  const mentions=chosen.found.filter(m=>m.clue.country&&OUT_OF_SCOPE_CODES.has(m.clue.country));
  const yes=mentions.filter(m=>m.state==='yes'&&!mentions.some(n=>n.clue.country===m.clue.country&&n.state!=='yes'&&!distinctOfferings(m.offeringPrefix,n.offeringPrefix)));
  return[...new Set(yes.map(m=>OUTSIDE_NAME.get(m.clue.country!)!))];
@@ -341,9 +347,9 @@ function renderNote(n:RegionNote,countries:string[]):string {
  const again=!!sources&&printedSources.has(sources);if(sources)printedSources.add(sources);
  return countryScope+n.text+condition+(sources?(again?' Same source as above.':' Source: '+sources+'.'):'');
 }
-export function regionNotes(args:unknown):string {
+export function regionNotes(args:unknown,dealTitle?:string):string {
  printedSources=new Set<string>();printedTexts=new Set<string>();
- const reading=readRegionContext(args),outside=outsideMarkets(args);if(!reading.regions.length&&!outside.length)return namesAPlace(args)?'':NO_REGION_SUFFIX;
+ const reading=readRegionContext(args,dealTitle),outside=outsideMarkets(args,dealTitle);if(!reading.regions.length&&!outside.length)return namesAPlace(args)?'':NO_REGION_SUFFIX;
  const out=['','','## Region and industry context','','Draft for owner review. These checks use the market context in your description. They do not change the scores or market arithmetic above.'];
  for(const match of reading.regions){
   const choice=REGION_CHOICES.find(x=>x.id===match.region_id)!;

@@ -1,5 +1,33 @@
 // A free-text percentage is not a price gap unless its own clause compares prices.
 // Unknown or mixed quote bases stay unknown; the frozen deal_value field has no period.
+import { sentences, splitTopLevel } from './dealtext.ts';
+import { readQuote } from './quote-evidence.ts';
+
+export const QUOTED_AMOUNT = /(?:[$€£₹]|\b(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY))\s*\d|\b\d[\d,.]*\s*(?:cents?|pence|dollars?|euros?|pounds?|rupees?)\b/i;
+const RIVAL = /\b(?:competitor|rival|incumbent|alternative vendor|another (?:vendor|supplier|provider))\b/i;
+const CURRENCY = String.raw`(?:[$€£₹]|(?:USD|EUR|GBP|INR|AUD|CAD|SGD|AED|SAR|JPY)\b)`;
+const NUMBER = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
+const AMOUNT = String.raw`(?:${CURRENCY}\s*${NUMBER}(?:\s*(?:k|m|thousand|million)\b)?|${NUMBER}\s+(?:cents?|pence|dollars?|euros?|pounds?|rupees?))`;
+const TERMS = String.raw`(?:\s+(?:annually|yearly|monthly|per (?:year|month|transaction|seat|user)|for (?:this |the |the current |the new )?(?:deal|renewal|rollout|migration|project|deployment|term|contract|subscription)))*`;
+const SELLER_RIVAL = String.raw`(?:the\s+)?(?:rival|competitor|incumbent|another (?:vendor|supplier|provider))`;
+const STATUS = String.raw`(?:(?:current|signed|approved)\s+)`;
+const RIVAL_CLAIM = new RegExp(String.raw`^(?:${SELLER_RIVAL}['’]s?\s+|${SELLER_RIVAL}\s+)?(?:${STATUS}?(?:written\s+)?(?:quote|offer)(?:\s+#[\w-]+)?(?:\s+from\s+${SELLER_RIVAL})?\s*(?::|of\b|at\b|is\b|was\b)|${SELLER_RIVAL}\s+quoted)\s+${AMOUNT}${TERMS}[.]?$`, 'i');
+const DIRECT_AMOUNT = new RegExp(String.raw`^${AMOUNT}${TERMS}[.]?$`, 'i');
+const DIRECT_COMPARISON = new RegExp(String.raw`^(?:(?:the )?(?:rival|competitor)(?:['’]s)?(?:\s+(?:annual|yearly|monthly))?(?:\s+(?:price|quote|pricing|offer))?\s+(?:is|was)\s+)?${NUMBER}\s*%\s+(?:lower|higher|cheaper|more expensive)(?:\s+than\s+(?:our|your)\s+(?:annual|yearly|monthly)\s+(?:price|quote|fee|cost|total)(?:\s+(?:of\s+|is\s+)?${AMOUNT})?)?[.]?$`, 'i');
+
+export function rivalQuoteFromLeverage(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return readQuote(value, note =>
+    RIVAL_CLAIM.test(note) && /\b(?:rival|competitor|incumbent|another)\b/i.test(note)
+      ? { value: note, current: /\b(?:current|signed|approved)\s+(?:written\s+)?(?:quote|offer)\b/i.test(note) } : null
+  ) ?? '';
+}
+
+export function currentCompetitorPrice(value: string): string {
+  return readQuote(value, note => DIRECT_AMOUNT.test(note) || DIRECT_COMPARISON.test(note) || RIVAL_CLAIM.test(note)
+    ? { value: note, current: true } : null) ?? '';
+}
+
 type Direction = 'lower' | 'higher' | 'unclear';
 export type PriceComparison = { direction: Direction; percent: number | null; annualGap: number | null };
 const unknown = (): PriceComparison => ({ direction: 'unclear', percent: null, annualGap: null });

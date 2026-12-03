@@ -5,7 +5,8 @@ import { regionNotes } from './region-reader.ts';
 import { applyEcho } from './echo-layer.ts';
 import { pricingLines } from './pricing-lines.ts';
 import { regionalInputs } from './region-adapter.ts';
-import { readPriceComparison } from './price-comparison.ts';
+import { QUOTED_AMOUNT, currentCompetitorPrice, readPriceComparison, rivalQuoteFromLeverage } from './price-comparison.ts';
+import { DEAL_CURRENCIES, dealMoney } from './deal-currency.ts';
 import { billingLine } from './verticals.ts';
 import { softwareAdvice, SOFTWARE_REFERRAL } from './software-policy.ts';
 import { roiScopeDecline } from './roi-scope.ts';
@@ -51,7 +52,7 @@ import { answerBlocker, blockerLines, dealBlockerLines, blockerShort, roleFor, R
 import { buildAccountPlan } from './rw1-account.ts';
 import { buildMutualActionPlan } from './rw1-map.ts';
 import { concernOf, type ConcernId } from './concern-types.ts';
-import { buildRoiStructure } from './rw1-roi.ts';
+import { buildRoiStructure, readRoiMetrics } from './rw1-roi.ts';
 import type { Deps as Rw1Deps } from './rw1-common.ts';
 import { buildDemoScript } from './rw-demo.ts';
 import { buildChampionKit } from './rw-champion.ts';
@@ -312,7 +313,12 @@ const tools: Record<string, Tool> = {
         deal_value: {
           type: 'number',
           minimum: 0,
-          description: "Deal value in dollars. Format is a JSON number. For example, 12."
+          description: "Deal value in the supplied currency, in ordinary units (for example 45000000 for INR 4.5 crore). Format is a JSON number."
+        },
+        currency: {
+          type: 'string',
+          enum: [...DEAL_CURRENCIES],
+          description: 'Optional deal currency. Otherwise read from the deal name or text; if none is supplied, the amount is labelled currency not supplied.'
         },
         deal_stage: {
           type: 'string',
@@ -1097,7 +1103,7 @@ function executeAccountPlanBuilder(args: Record<string, unknown>): string {
 // Tool 2: Deal Strategy Coach
 function executeDealStrategyCoach(args: Record<string, unknown>): string {
   const dealName = (args.deal_name as string) || 'Deal';
-  const dealValue = (args.deal_value as number) || 0;
+  const dealValue = typeof args.deal_value === 'number' ? dealMoney(args.deal_value, args) : undefined;
   const dealStage = (args.deal_stage as string) || 'discovery';
   const daysInStage = (args.days_in_stage as number) || 0;
   const championStatus = (args.champion_status as string) || 'no_champion';
@@ -1142,17 +1148,29 @@ function executeDealStrategyCoach(args: Record<string, unknown>): string {
     healthFactors.push('High risk: No champion identified');
   }
 
-  // Economic buyer
+  // Economic buyer. Stop-the-harm S6 (22 Nov 2026): when the typed fact and the text disagree, the typed fact is used, a
+  // warning is shown and the text claim earns no points; a buyer who is not engaged at proposal stage or later costs points.
+  const lateStage = ['proposal', 'negotiation', 'closing'].includes(dealStage);
+  const typedNotEngaged = args.economic_buyer_engagement === 'not_engaged';
+  // A stated sign-off conflicts with a typed 'not engaged' fact; it never adds score.
+  const signoffRead = readSignal(economicBuyer, /\bsigned[ -]+off\b/i);
+  const buyerConflict = (typedNotEngaged && (buyerRead.state === 'affirmed' || signoffRead.state === 'affirmed')) || (args.economic_buyer_engagement === 'engaged' && buyerRead.state === 'negated');
   if (buyerEngaged) {
     healthScore += 10;
     healthFactors.push('Economic buyer engaged');
-  } else if (economicBuyer) {
+  } else if (lateStage && (typedNotEngaged || economicBuyer)) {
+    healthScore -= 10;
+    healthFactors.push(`High risk: Economic buyer not engaged at the ${dealStage} stage`);
+  } else if (economicBuyer && !typedNotEngaged) {
     healthScore += 5;
     healthFactors.push('Note: Economic buyer identified but not engaged');
+  } else if (typedNotEngaged) {
+    healthFactors.push('Note: Economic buyer not engaged');
   } else {
     healthScore -= 10;
     healthFactors.push('High risk: Economic buyer unknown');
   }
+  if (buyerConflict) healthFactors.push(`Warning: these two facts disagree. You chose "${args.economic_buyer_engagement === 'engaged' ? 'engaged' : 'not engaged'}" for the economic buyer, but the text says "${economicBuyer.trim().slice(0, 120)}". The typed fact is used and the text claim earns no points; confirm which is right.`);
 
   // Days in stage penalty
   const stageDaysThreshold: Record<string, number> = {
@@ -1194,12 +1212,20 @@ function executeDealStrategyCoach(args: Record<string, unknown>): string {
   healthFactors.push(args.blocker_status ? `Blocker fact supplied: ${args.blocker_status}; typed fact used.` : evidenceLine('Blocker text', blockerRead));
   healthScore = Math.max(0, Math.min(100, healthScore));
 
+  // Stop-the-harm S6 (22 Nov 2026): a close date that has passed is a high-risk flag ("re-date it").
+  const closeParsed = closeDate ? Date.parse(closeDate) : NaN;
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const closePassed = Number.isFinite(closeParsed) && closeParsed < today.getTime();
+  if (closePassed) healthFactors.push(`High risk: the close date (${closeDate.trim()}) has passed. Re-date it with the buyer before forecasting this deal.`);
+
   let healthStatus = buyerEngaged ? 'Healthy' : 'Buyer engagement unconfirmed';
   if (healthScore < 50) {
     healthStatus = 'At Risk';
   } else if (healthScore < 70) {
     healthStatus = 'Needs Attention';
   }
+  // Stop-the-harm S6 (22 Nov 2026): never "Healthy" while any high-risk flag is present.
+  if (healthStatus === 'Healthy' && healthFactors.some(f => /^High risk:/.test(f))) healthStatus = closePassed ? 'Needs Attention: re-date it' : 'Needs Attention';
 
   // Stage-specific strategies
   const stageStrategies: Record<string, string> = {
@@ -1468,7 +1494,7 @@ ${sectorNotes(dealCtx.v)}
 | Metric | Value |
 |--------|-------|
 | **Deal Name** | ${dealName} |
-| **Deal Value** | ${hasValue(args.deal_value) ? money(dealValue) : NOT_SUPPLIED} |
+| **Deal Value** | ${dealValue ?? 'MISSING'} |
 | **Current Stage** | ${dealStage.charAt(0).toUpperCase() + dealStage.slice(1)} |
 | **Days in Stage** | ${hasValue(args.days_in_stage) ? daysInStage : NOT_SUPPLIED} |
 | **Target Close** | ${closeDate || 'Not set'} |
@@ -1484,7 +1510,7 @@ ${healthFactors.map(f => `- ${f}`).join('\n')}
 ### The shape of this deal
 
 ${[
-    `- **Stage:** ${dealStage}${hasValue(args.days_in_stage) ? `, ${daysInStage} days in this stage` : ''}${hasValue(args.deal_value) ? `, worth ${money(dealValue)}` : ''}.`,
+    `- **Stage:** ${dealStage}${hasValue(args.days_in_stage) ? `, ${daysInStage} days in this stage` : ''}${dealValue ? `, worth ${dealValue}` : ''}.`,
     `- **Champion:** ${championStatus === 'no_champion' ? 'none yet. Finding one comes before anything else.' : championStatus === 'potential_champion' ? 'a potential champion. Test them: do they have access to the buyer and a reason to push?' : championStatus === 'confirmed_champion' ? 'confirmed. Give them the material to sell internally.' : 'several contacts engaged (multi-threaded). Keep each one informed.'}`,
     `- **Economic buyer:** ${economicBuyer ? economicBuyer : `unknown.${dealCtx.v ? ` In ${dealCtx.v.name}, ${lowerFirstIfCommon(dealCtx.v.committee.split(';')[0])}.` : ''}`}`,
     compItems.length ? `- **Competition:** ${compItems.length} named (${joinList(compItems.map((c) => clip(c, 60)))}). Each is a row in the competitive table below.` : '- **Competition:** none named. Ask what they do today, including doing it by hand.',
@@ -1598,6 +1624,10 @@ function executeRoiBusinessCaseBuilder(args: Record<string, unknown>): string {
     const notes = sc.v ? sectorNotes(sc.v, 'committee') : '';
     return notes && structure.includes('\n## What you gave') ? structure.replace('\n## What you gave', `\n${notes}\n\n## What you gave`) : structure;
   }
+
+  const { quotedMetrics, avoidedCostLines } = readRoiMetrics(knownMetrics);
+  const metricsSection = quotedMetrics ? `### Customer-Provided Metrics\n${quotedMetrics}\n` : '';
+  const costNote = avoidedCostLines ? `\n${avoidedCostLines}\n` : '';
 
   // Industry benchmarks for ROI calculations
   const benchmarks: Record<string, Record<string, number>> = {
@@ -1904,7 +1934,7 @@ ROI and three-year net value use the recurring annual price and leave out one-ti
 
 ${currentProcess ? `### Current State\n${currentProcess}\n` : ''}
 
-${knownMetrics ? `### Customer-Provided Metrics\n${knownMetrics}\n` : '### Validation Needed\n- Customer metrics not yet provided\n- Schedule discovery session to validate assumptions\n- Adjust calculations based on actual data'}
+${knownMetrics ? `${metricsSection}${costNote}` : '### Validation Needed\n- Customer metrics not yet provided\n- Schedule discovery session to validate assumptions\n- Adjust calculations based on actual data'}
 
 ### About These Figures
 The assumptions above are examples built into this tool, not findings from published research or from the customer's data. Replace them with the customer's own figures before you share this business case.
@@ -2172,15 +2202,17 @@ function executePricingNegotiationGuide(args: Record<string, unknown>): string {
   const comparison = readPriceComparison(competitorPrice, dealValue);
   const priceDirection = comparison.direction;
   const hasSignedOrWrittenQuote = /\b(?:signed|written)\s+(?:written\s+)?quote\b/i.test(competitorPrice) && !/\bno\s+(?:signed|written)\s+quote\b/i.test(competitorPrice);
-  const hasUnitPrice = /\b(?:a|per)\s+(?:minute|min|user|seat|month)\b/i.test(competitorPrice);
-  const hasQuoteDetail = hasSignedOrWrittenQuote || hasUnitPrice;
+  const hasUnitPrice = /(?:\b(?:a|an|per)\s+|\/\s*)(?:minutes?|mins?|users?|seats?|months?|transactions?|calls?|invoices?)\b/i.test(competitorPrice);
+  const hasQuoteDetail = hasSignedOrWrittenQuote || hasUnitPrice || QUOTED_AMOUNT.test(competitorPrice);
   const quoteWord = hasSignedOrWrittenQuote ? (/\bsigned\b/i.test(competitorPrice) ? 'signed quote' : 'written quote') : 'quote';
-  const cleanedCompetitorQuote = competitorPrice.trim().replace(/[.]+$/, '');
+  const cleanedCompetitorQuote = competitorPrice.trim().replace(/(?:\\?\.)+$/, '');
   const competitorQuestionsBlock = hasQuoteDetail
     ? [
         `1. "On the quote you shared ('${cleanedCompetitorQuote}'), what does the ${quoteWord} exclude across implementation, support tier, telephony or other add ons it names or omits?"`,
         `2. "What contract term does that quote require, and what is the renewal price after the initial term?"`,
-        `3. "What volume or minute commitment sits behind that unit price, and what is the overage rate if usage goes above or below the commitment?"`,
+        hasUnitPrice
+          ? `3. "What volume or minute commitment sits behind that unit price, and what is the overage rate if usage goes above or below the commitment?"`
+          : `3. "What usage, seats or services does this price cover, and what charges apply beyond that scope?"`,
         `4. "Have you talked to their customers about total cost of ownership?"`,
       ].join('\n')
     : [
@@ -2347,9 +2379,9 @@ ${valueReframe}
 **Don't Say:** "We can match that."
 
 **Do Say:**
-- "That's interesting. What's included in their price?"
+${hasQuoteDetail ? competitorQuestionsBlock : `- "That's interesting. What's included in their price?"
 - "Let's compare apples to apples. What capabilities are you comparing?"
-- "Price is one factor. What are the other criteria that matter?"
+- "Price is one factor. What are the other criteria that matter?"`}
 
 ### "We can only pay a lower figure"
 
@@ -2441,7 +2473,7 @@ If budget genuinely isn't available:
 
 ## Situation: ${priceDirection === 'higher' ? 'Competitor quote is higher' : priceDirection === 'lower' ? 'Competitor has lower price' : 'Price direction is not clear'}
 
-${competitorPrice ? `**Competitor Price:** ${competitorPrice}${comparison.percent !== null ? ` (a gap of ${comparison.percent}% in the stated price comparison${comparison.annualGap !== null ? `: on your explicitly stated annual ${dealValueText} quote that is ${money(comparison.annualGap)} a year` : '; no annual money gap calculated'})` : ''}` : 'No competitor price was given (competitor price).'}
+${competitorPrice ? `**Competitor Price:** ${competitorPrice}${comparison.percent !== null ? ` (a gap of ${comparison.percent}% in the stated price comparison${comparison.annualGap !== null ? `: on your explicitly stated annual ${dealValueText} quote that is ${money(comparison.annualGap)} a year` : '; no annual money gap calculated'})` : ''}` : 'MISSING: competitor price. No competitor price was given for the current deal. Ask the buyer for the current written rival quote.'}
 
 Confirm the same scope, units, period and exclusions in both written quotes. Operational percentages, component fees and an unspecified deal period do not establish an annual price gap.
 
@@ -3731,7 +3763,13 @@ export function createServer(): Server {
       return { content: [{ type: 'text', text: (problem || 'Missing required input. Supply the missing evidence before continuing.') + (inputEvidence.notice ? '\n\n' + inputEvidence.notice : '') }], isError: true };
     }
     const { name } = request.params;
-    const args = safeArgs;
+    let args = safeArgs;
+    if (name === 'pricing_negotiation_guide') {
+      const direct = typeof safeArgs?.competitor_price === 'string' ? safeArgs.competitor_price : '';
+      const rivalQuote = direct.trim() ? currentCompetitorPrice(direct) : rivalQuoteFromLeverage(safeArgs?.buyer_leverage);
+      if (rivalQuote || direct) args = { ...safeArgs, competitor_price: rivalQuote };
+    }
+    const dealTitle = name === 'mutual_action_plan_generator' && typeof typed?.deal_name === 'string' ? typed.deal_name : undefined;
 
     const advice = softwareAdvice(typed);
     if (advice) return { content: [{ type: 'text', text: advice }] };
@@ -3746,7 +3784,7 @@ export function createServer(): Server {
         content: [
           {
             type: 'text',
-            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionNotes(regionalInputs(typed, 'buyer'))),
+            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionNotes(regionalInputs(typed, 'buyer'), dealTitle)),
           },
         ],
       };

@@ -86,6 +86,13 @@ const outOfScope = (text: string): boolean => mentions(text, OUT_OF_SCOPE);
 const WORD = String.raw`(?!(?:for|to|of|with|and|or|but|that|which|who|in|on|at|by|from|than|wants?|plans|needs?)\b)[\w-]+`;
 const COMPANY = new RegExp(String.raw`\b(?:(?:a|an|the|our|my|their|its|this|that)\s+)?(?:${WORD}\s+){0,4}(?:compan(?:y|ies)|firms?|business(?:es)?|providers?|vendors?|startups?|scale-?ups?|operators?|banks?|insurers?|lenders?|retailers?|manufacturers?|carriers?|telcos?|players?|sellers?|enterprises?|organi[sz]ations?)(?:['’]s)?\b`, 'gi');
 const withoutCompany = (text: string): string => text.replace(COMPANY, phrase => (inScope(phrase) ? phrase : ' '));
+/** Read the funded work, setting aside the funder's own industry and location. */
+export function roiFundingSubject(text: string): string {
+  const value = text.trim().replace(/\bfor\s+our\s+(?:logistics tech|fintech|vertical SaaS|SaaS|AI native|ITeS|telecom|software|cybersecurity)\s+(?:product|platform|company)\b.*$/i, '').trim();
+  const who = /^(?:a|an|the|our|my|we|i|this|that)\b.{0,220}?\b(?:wants?\s+(?:to\s+)?|(?:is|are)\s+planning\s+to\s+|plans?\s+to\s+|will\s+fund\s+|(?:is|are)\s+funding\s+)(?:fund\s+|invest\s+in\s+|buy\s+|launch\s+)?/i.exec(value);
+  if (who && !NEGATION.test(who[0])) return value.slice(who[0].length).trim();
+  return withoutCompany(value.replace(/^funding\s+/i, ''));
+}
 // "wants to fund an ABM programme", "is investing in brand awareness": the words after a
 // funding verb name the investment, whatever the funder's industry.
 const FUNDING = /\b(?:fund(?:s|ed|ing)?|invest(?:s|ed|ing)?(?: in)?|launch(?:es|ed|ing)?|buy(?:s|ing)?|spend(?:s|ing)? on|commission(?:s|ed|ing)?|sponsor(?:s|ed|ing)?|want(?:s|ed)?|plans|planned|needs?|budget(?:s|ed|ing)? for)\b/gi;
@@ -95,6 +102,16 @@ function fundsGtm(text: string): boolean {
     if (!NEGATION.test(before) && inScope(text.slice((match.index ?? 0) + match[0].length).split(/[.;!?\n]/)[0])) return true;
   }
   return false;
+}
+
+/** Analyst report signals reuse the scope vocabulary, without adding vendor identities elsewhere. */
+export function roiAnalystReportWords(text: string): string | undefined {
+  for (const clause of normalise(text).split(/[.;:!?\n,()[\]]+|\bbut\b|\bwhile\b|\bwhereas\b/i)) {
+    for (const match of clause.matchAll(IN_SCOPE)) {
+      if (/\b(?:quadrant|wave)\b/i.test(match[0]) && !NEGATION.test(clause.slice(0, match.index))) return match[0];
+    }
+  }
+  return undefined;
 }
 
 /** True when the investment being justified is a GTM or marketing investment. */

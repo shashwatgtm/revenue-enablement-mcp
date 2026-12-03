@@ -253,8 +253,8 @@
     <p class="hx-for"><b>For</b> developers and marketing operations teams. <b>The decision:</b> how to call Revenue Enablement from your own code or assistant.</p>
     <div class="ctas"><a class="btn" href="/tools/revenue-enablement/#tools">Pick a tool</a></div>
     <div class="hx-hero-text"><div class="hx10-split-text">
-      <p class="sub">This page covers the MCP address, the REST API behind the web forms and every input field of all 12 tools.</p>
-      <p class="hx-byline">By <a href="https://gtmhelix.com/about/" rel="author">Shashwat Ghosh</a>, Co-Founder and Fractional CMO, Helix&nbsp;GTM&nbsp;Consulting · Last updated <time datetime="2026-11-23">23 November 2026</time></p>
+      <p class="sub">This page covers the MCP address, the REST API behind the web forms and input fields for all 13 MCP tools.</p>
+      <p class="hx-byline">By <a href="https://gtmhelix.com/about/" rel="author">Shashwat Ghosh</a>, Co-Founder and Fractional CMO, Helix&nbsp;GTM&nbsp;Consulting · Last updated <time datetime="2026-12-03">3 December 2026</time></p>
     </div></div>
   </div>
 </section>
@@ -266,7 +266,7 @@
   <ul class="hx-prose">
     <li>Address: <code>https://revenue-enablement.gtmhelix.com/mcp</code> (Streamable HTTP, stateless, JSON responses). GET returns 405 by design.</li>
     <li>Authentication: none. Every tool is marked read only (<code>readOnlyHint: true</code>, <code>destructiveHint: false</code>) and has a title.</li>
-    <li>Rate limit: 300 requests per minute per IP address. Server: <code>revenue-enablement-mcp</code> version 1.2.33.</li>
+    <li>Rate limit: 300 requests per minute per IP address. Server: <code>revenue-enablement-mcp</code> version 1.3.0.</li>
     <li>Limits: 262,144 bytes per call; text fields up to 4,000 characters, except the document fields <code>known_contacts</code> (Account Plan Builder), <code>account_notes</code> (Account Plan Builder) and <code>deal_details</code> (Win/Loss Analyzer), which take up to 100,000; one call per request (no batches). A call over a limit is refused before the tool runs.</li>
     <li>Local use: <code>npx -y @shashwatgtmalpha/revenue-enablement-mcp</code> runs these tools over stdio (npm can lag behind this site until a new version is published).</li>
   </ul>
@@ -318,20 +318,22 @@
 <tr><td>1.2.28</td><td>15 October 2026</td><td>security update only: MCP SDK 1.31.0 (advisory GHSA-6qxp-vccf-f47h); tool list and answers unchanged</td></tr>
 <tr><td>1.2.30</td><td>16 October 2026</td><td>security update: text you type is shown with a small backslash before characters that could start a link, image, tag or code, so it can never become live markup; tool list unchanged</td></tr>
 <tr><td>1.2.32</td><td>18 October 2026</td><td>quality update: sector knowledge for the nine verticals on every tool; ROI without your own figures explains the method and asks for your numbers instead of an example figure; sub industry notes only when your own words name one; fixes to email subjects, demo steps and objection evidence</td></tr>
-<tr><td>1.2.33 (this site)</td><td>17 November 2026</td><td>Tool and parameter descriptions clarify usage, inputs and returned sections.</td></tr>
+<tr><td>1.2.33</td><td>17 November 2026</td><td>Tool and parameter descriptions clarify usage, inputs and returned sections.</td></tr>
+<tr><td>1.3.0 (this site)</td><td>3 December 2026</td><td>Public account research with source citations and prospect context for discovery, deal strategy and account planning.</td></tr>
   </tbody></table></div>
 </section>
 
 <section class="hx-section hx-wash" aria-labelledby="ref-h">
   <h2 id="ref-h">Tool reference</h2>
-  <p class="hx-sub">Tool names and input formats for server version 1.2.33.</p>
+  <p class="hx-sub">Tool names and input formats for server version 1.3.0.</p>
 </section>
 <section class="hx-section" id="account-plan-builder" aria-labelledby="d-account-plan-builder">
   <h3 id="d-account-plan-builder">Account Plan Builder</h3>
   <p><code>account_plan_builder</code></p>
-  <p class="hx-prose">Helps you decide how to grow an account in the next 90 days. You give the account name, plus contacts, products, threats and notes if you have them. You get a strategic account plan: a power map with one row per contact you name, whitespace analysis, competitive questions, an answer for each objection and a 90 day plan. It does not look the account up. <a href="/tools/revenue-enablement/account-plan-builder/">See what it does</a>.</p>
+  <p class="hx-prose">Helps you decide how to grow an account in the next 90 days. You give the account name, plus contacts, products, threats and notes if you have them. You get a strategic account plan: a power map with one row per contact you name, whitespace analysis, competitive questions, an answer for each objection and a 90 day plan. Add a prospect domain to cite public statements in the account review. <a href="/tools/revenue-enablement/account-plan-builder/">See what it does</a>.</p>
   <div class="hx-table"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Allowed values</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>account_name</code></td><td>string</td><td>yes</td><td></td><td>Company/account name</td></tr>
+<tr><td><code>prospect_domain</code></td><td>string</td><td>no</td><td></td><td>Public prospect hostname for cited public statements to verify with the buyer.</td></tr>
 <tr><td><code>industry</code></td><td>string</td><td>no</td><td></td><td>Industry vertical</td></tr>
 <tr><td><code>current_arr</code></td><td>number (0 or more)</td><td>no</td><td></td><td>Current ARR with this account (0 for prospects)</td></tr>
 <tr><td><code>known_contacts</code></td><td>string</td><td>no</td><td></td><td>Known contacts and their roles, one per line or separated by semicolons, for example: Head of RevOps (champion); CFO. Each entry becomes one row, so put other notes in account_notes</td></tr>
@@ -346,9 +348,10 @@
 <section class="hx-section hx-wash" id="deal-strategy-coach" aria-labelledby="d-deal-strategy-coach">
   <h3 id="d-deal-strategy-coach">Deal Strategy Coach</h3>
   <p><code>deal_strategy_coach</code></p>
-  <p class="hx-prose">Helps you decide what to do next to move a deal. You give the deal name and stage, plus competitors, stakeholder positions and blockers. You get a deal health score, a strategy for the stage, next steps and risks to handle. Ask the user to confirm blocker status, economic buyer engagement, incumbent status and project status when those facts affect the score; typed facts take precedence over text. <a href="/tools/revenue-enablement/deal-strategy-coach/">See what it does</a>.</p>
+  <p class="hx-prose">Helps you decide what to do next to move a deal. You give the deal name and stage, plus competitors, stakeholder positions and blockers. You get a deal health score, a strategy for the stage, next steps and risks to handle. Ask the user to confirm blocker status, economic buyer engagement, incumbent status and project status when those facts affect the score; typed facts take precedence over text. Add a prospect domain for cited public statements to verify with the buyer. <a href="/tools/revenue-enablement/deal-strategy-coach/">See what it does</a>.</p>
   <div class="hx-table"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Allowed values</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>deal_name</code></td><td>string</td><td>yes</td><td></td><td>Deal/opportunity name</td></tr>
+<tr><td><code>prospect_domain</code></td><td>string</td><td>no</td><td></td><td>Public prospect hostname for cited public statements to verify with the buyer.</td></tr>
 <tr><td><code>deal_value</code></td><td>number (0 or more)</td><td>no</td><td></td><td>Deal value in the supplied currency; if no currency is provided or identifiable, the amount is shown without a currency symbol.</td></tr>
 <tr><td><code>currency</code></td><td>string</td><td>no</td><td>INR, USD, GBP, EUR, SGD, AED</td><td>Optional deal currency; otherwise inferred from deal text.</td></tr>
 <tr><td><code>deal_stage</code></td><td>string</td><td>yes</td><td>prospecting, discovery, demo, proposal, negotiation, closing, stuck</td><td>Current deal stage</td></tr>
@@ -366,9 +369,10 @@
 <section class="hx-section" id="discovery-question-bank" aria-labelledby="d-discovery-question-bank">
   <h3 id="d-discovery-question-bank">Discovery Question Bank</h3>
   <p><code>discovery_question_bank</code></p>
-  <p class="hx-prose">Helps you decide what to ask on a discovery call. You give the framework you use (MEDDPICC, BANT, SPICED, Challenger, Gap Selling or all five) and what you already know about the prospect. You get an opening for the conversation, questions in the language of the prospect&#x27;s sector and on what your solution covers, questions for each part of the framework, a closing and what to say to an objection. It uses only the inputs you give and says which it did not get. <a href="/tools/revenue-enablement/discovery-question-bank/">See what it does</a>.</p>
+  <p class="hx-prose">Helps you decide what to ask on a discovery call. You give the framework you use (MEDDPICC, BANT, SPICED, Challenger, Gap Selling or all five) and what you already know about the prospect. You get an opening for the conversation, questions in the language of the prospect&#x27;s sector and on what your solution covers, questions for each part of the framework, a closing and what to say to an objection. Add a prospect domain for discovery questions grounded in cited public statements. <a href="/tools/revenue-enablement/discovery-question-bank/">See what it does</a>.</p>
   <div class="hx-table"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Allowed values</th><th>Meaning</th></tr></thead><tbody>
 <tr><td><code>framework</code></td><td>string</td><td>yes</td><td>meddpicc, bant, spiced, challenger, gap_selling, all</td><td>Discovery framework to use</td></tr>
+<tr><td><code>prospect_domain</code></td><td>string</td><td>no</td><td></td><td>Public prospect hostname for cited public statements to verify with the buyer.</td></tr>
 <tr><td><code>prospect_industry</code></td><td>string</td><td>no</td><td></td><td>Prospect industry for context</td></tr>
 <tr><td><code>prospect_role</code></td><td>string</td><td>no</td><td></td><td>Role of person you are meeting with</td></tr>
 <tr><td><code>known_pain_points</code></td><td>string</td><td>no</td><td></td><td>Pain points already identified</td></tr>
@@ -548,6 +552,14 @@
 <tr><td><code>trap_type</code></td><td>string</td><td>no</td><td>discovery_questions, evaluation_criteria, reference_questions, technical_requirements, commercial_terms, all</td><td>Type of competitive positioning</td></tr>
 <tr><td><code>business_model</code></td><td>string</td><td>no</td><td>saas, services, connectivity, transactions, marketplace, hardware_software, investment</td><td>Optional: how you charge (software subscription, services, connectivity, per transaction, marketplace, hardware plus software, or investment management). Read from your other inputs when left out</td></tr>
 <tr><td><code>your_sector</code></td><td>string</td><td>no</td><td>logistics_tech, fintech, saas, vertical_saas, ai_native, ites, telecom, software, cybersecurity, other</td><td>Optional: your company&#39;s own industry (not your customers'). When given, it decides the sector notes; when left out, the tool reads it from your words and stays neutral if they are unclear.</td></tr>
+  </tbody></table></div>
+</section>
+<section class="hx-section" id="account-research-lookup" aria-labelledby="d-account-research-lookup">
+  <h3 id="d-account-research-lookup">Account Research Lookup</h3>
+  <p><code>account_research_lookup</code></p>
+  <p class="hx-prose">Reads the public company website for dated announcements, products, published leaders and job titles, technology and partners, and stated priorities. Each fact cites its source page and fetch time, plus the publication date when the company shows one. Missing information is marked MISSING.</p>
+  <div class="hx-table"><table><thead><tr><th>Field</th><th>Type</th><th>Required</th><th>Allowed values</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>domain</code></td><td>string</td><td>yes</td><td></td><td>Public prospect hostname, for example <code>example.com</code>.</td></tr>
   </tbody></table></div>
 </section>
 </div>

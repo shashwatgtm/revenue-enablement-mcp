@@ -21,8 +21,10 @@ const VALUES = ["logistics_tech", "fintech", "saas", "vertical_saas", "ai_native
 
 test("every existing tool declares an optional your_sector with the ten choices", async () => {
   const { result: { tools } } = await rpc("tools/list", {});
-  assert.equal(tools.length, builtProfile === "wave" ? 15 : 12);
-  const existing = tools.filter(t => !["negotiation_trade_check", "competitive_evidence_check", "sales_sequence_check"].includes(t.name));
+  assert.equal(tools.length, builtProfile === "wave" ? 16 : 13);
+  const existing = tools.filter(t => ![
+    "negotiation_trade_check", "competitive_evidence_check", "sales_sequence_check", "account_research_lookup",
+  ].includes(t.name));
   assert.equal(existing.length, 12);
   for (const t of existing) {
     const p = t.inputSchema.properties.your_sector;

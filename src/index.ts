@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 import { guardInputs, holdBuyerCopy } from './input-evidence.ts';
+import { lookupAccountResearch, formatAccountResearch, formatAccountResearchActions } from './account-research.ts';
+import { normalizePublicDomain } from './public-website.ts';
 import { withReadingGuide } from './reader-actions.ts';
 import { regionNotes } from './region-reader.ts';
 import { applyEcho } from './echo-layer.ts';
@@ -20,10 +22,10 @@ import { sectorChoiceNotice } from './text-signals.ts';
 import { signal, readSignal, SIGNALS, evidenceLine, hasSignal, blockerReading, clauses } from './text-signals.ts';
 
 /**
- * Revenue Enablement MCP v1.0.0
+ * Revenue Enablement MCP
  * Deal Strategy, ROI Calculators, Account Planning & Sales Enablement
  * 
- * Tools: 12 total
+ * Tools: 13 total
  * 1. account_plan_builder - Strategic account plans with power mapping
  * 2. deal_strategy_coach - Deal-specific winning strategies
  * 3. discovery_question_bank - MEDDPICC/BANT/SPICED contextual questions
@@ -36,6 +38,7 @@ import { signal, readSignal, SIGNALS, evidenceLine, hasSignal, blockerReading, c
  * 10. pricing_negotiation_guide - Value defense frameworks
  * 11. champion_enablement_kit - Internal selling tools
  * 12. competitive_trap_setter - Landmine questions for deals
+ * 13. account_research_lookup - Cited research from a public company website
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
@@ -244,11 +247,19 @@ function lineStartDigits(v: string): string {
 // TOOL DEFINITIONS
 // ============================================================================
 
+const RESEARCH_TOOL = 'account_research_lookup';
+const RESEARCH_INPUT = {
+  type: 'string',
+  format: 'hostname',
+  description: 'Optional public prospect domain. Fetches cited announcements, products, leaders, partner or technology pages and stated priorities for your preparation. Format is a hostname, for example example.com.',
+};
+const RESEARCH_INPUT_TOOLS = new Set(['account_plan_builder', 'deal_strategy_coach', 'discovery_question_bank']);
+
 const tools: Record<string, Tool> = {
   // Tool 1: Account Plan Builder
   account_plan_builder: {
     name: 'account_plan_builder',
-    description: "Helps you decide how to grow an account in the next 90 days. You give the account name, plus contacts, products, threats and notes if you have them. You get a strategic account plan: a power map with one row per contact you name, whitespace analysis, competitive questions, an answer for each objection and a 90 day plan. It does not look the account up. Read-only for business data. It needs no sign-in and stores no inputs or outputs. Hosted usage metadata is recorded. Missing required fields or invalid values return an error naming what to supply or correct. Use this instead of deal_strategy_coach when you need an account-wide 90-day growth plan spanning contacts and products.",
+    description: "Helps you decide how to grow an account in the next 90 days. You give the account name, plus contacts, products, threats and notes if you have them. You get a strategic account plan: a power map with one row per contact you name, whitespace analysis, competitive questions, an answer for each objection and a 90 day plan. With an optional prospect domain, it fetches and cites public statements for the account review. Read-only for business data. It needs no sign-in and stores no inputs or outputs. Hosted usage metadata is recorded. Missing required fields or invalid values return an error naming what to supply or correct. Use this instead of deal_strategy_coach when you need an account-wide 90-day growth plan spanning contacts and products.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -297,7 +308,7 @@ const tools: Record<string, Tool> = {
   // Tool 2: Deal Strategy Coach
   deal_strategy_coach: {
     name: 'deal_strategy_coach',
-    description: "Helps you decide what to do next to move a deal. You give the deal name and stage, plus competitors, stakeholder positions and blockers. You get a deal health score, a strategy for the stage, next steps and risks to handle. Ask the user to confirm blocker status, economic buyer engagement, incumbent status and project status when those facts affect the score; typed facts take precedence over text. Read-only for business data. It needs no sign-in and stores no inputs or outputs. Hosted usage metadata is recorded. Missing required fields or invalid values return an error naming what to supply or correct. Use this instead of mutual_action_plan_generator when you need to diagnose deal health and choose the next move.",
+    description: "Helps you decide what to do next to move a deal. You give the deal name and stage, plus competitors, stakeholder positions and blockers. You get a deal health score, a strategy for the stage, next steps and risks to handle. Ask the user to confirm blocker status, economic buyer engagement, incumbent status and project status when those facts affect the score; typed facts take precedence over text. With an optional prospect domain, it fetches and cites public statements to verify with the buyer. Read-only for business data. It needs no sign-in and stores no inputs or outputs. Hosted usage metadata is recorded. Missing required fields or invalid values return an error naming what to supply or correct. Use this instead of mutual_action_plan_generator when you need to diagnose deal health and choose the next move.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -361,7 +372,7 @@ const tools: Record<string, Tool> = {
   // Tool 3: Discovery Question Bank
   discovery_question_bank: {
     name: 'discovery_question_bank',
-    description: "Helps you decide what to ask on a discovery call. You give the framework you use (MEDDPICC, BANT, SPICED, Challenger, Gap Selling or all five) and what you already know about the prospect. You get an opening for the conversation, questions in the language of the prospect's sector and on what your solution covers, questions for each part of the framework, a closing and what to say to an objection. It uses only the inputs you give and says which it did not get. Read-only for business data. It needs no sign-in and stores no inputs or outputs. Hosted usage metadata is recorded. Missing required fields or invalid values return an error naming what to supply or correct. Use this instead of customer_interview_kit when you need sales qualification questions for a live opportunity.",
+    description: "Helps you decide what to ask on a discovery call. You give the framework you use (MEDDPICC, BANT, SPICED, Challenger, Gap Selling or all five) and what you already know about the prospect. You get an opening for the conversation, questions in the language of the prospect's sector and on what your solution covers, questions for each part of the framework, a closing and what to say to an objection. With an optional prospect domain, it fetches and cites public statements for questions to confirm on the call. Read-only for business data. It needs no sign-in and stores no inputs or outputs. Hosted usage metadata is recorded. Missing required fields or invalid values return an error naming what to supply or correct. Use this instead of customer_interview_kit when you need sales qualification questions for a live opportunity.",
     inputSchema: {
       type: 'object',
       properties: {
@@ -3574,9 +3585,21 @@ function executeDemoScriptBuilder(args: Record<string, unknown>): string {
 // =============================================================================
 
 export const SERVER_NAME = 'revenue-enablement-mcp';
-export const SERVER_VERSION = '1.2.33';
+export const SERVER_VERSION = '1.3.0';
 
-// Every tool only builds text from its inputs: no storage, no network, no side effects.
+const accountResearchTool: Tool = {
+  name: RESEARCH_TOOL,
+  description: 'Research a prospect from its public company website for B2B sales preparation. Fetches the home page and relevant public newsroom, press, blog, product, leadership and technology or partner pages. Returns the latest dated announcements found, products, published leaders and job titles, technology and partners, and stated priorities. Each item cites its source URL, publication date when shown and fetch time. Missing details are marked MISSING. This tool reads public pages without signing in.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      domain: { type: 'string', format: 'hostname', description: 'Prospect company domain. Format is a public hostname, for example example.com.' },
+    },
+    required: ['domain'],
+  },
+};
+
+// Research tools read public websites. All tools leave business data unchanged.
 const TOOL_TITLES: Record<string, string> = {
   "account_plan_builder": "Account Plan Builder",
   "deal_strategy_coach": "Deal Strategy Coach",
@@ -3589,13 +3612,15 @@ const TOOL_TITLES: Record<string, string> = {
   "demo_script_builder": "Demo Script Builder",
   "pricing_negotiation_guide": "Pricing Negotiation Guide",
   "champion_enablement_kit": "Champion Enablement Kit",
-  "competitive_trap_setter": "Competitive Trap Setter"
+  "competitive_trap_setter": "Competitive Trap Setter",
+  [RESEARCH_TOOL]: "Account Research Lookup",
 };
 
 // Run 42B: every tool takes the same optional your_sector (the seller's own industry).
 for (const t of Object.values(tools)) {
   const props = ((t.inputSchema as { properties?: Record<string, unknown> }).properties ??= {});
   props.your_sector = { type: 'string', enum: [...YOUR_SECTOR_VALUES], description: YOUR_SECTOR_DESCRIPTION };
+  if (RESEARCH_INPUT_TOOLS.has(t.name)) props.prospect_domain = RESEARCH_INPUT;
 }
 
 function withMeta<T extends { name: string }>(tool: T) {
@@ -3603,7 +3628,7 @@ function withMeta<T extends { name: string }>(tool: T) {
   return {
     ...tool,
     title,
-    annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: tool.name === RESEARCH_TOOL || RESEARCH_INPUT_TOOLS.has(tool.name) },
   };
 }
 
@@ -3660,9 +3685,9 @@ function joinAbbreviations(value: unknown): unknown {
   return value;
 }
 function checkRequiredInputs(name: string, args: Record<string, unknown> | undefined): string | null {
-  const tool = (tools as Record<string, { inputSchema: { required?: string[] } }>)[name];
+  const tool = name === RESEARCH_TOOL ? accountResearchTool : tools[name];
   if (!tool) {
-    return `Unknown tool: ${escapeText(String(name))}. Available tools: ${Object.keys(tools).map(readerLabel).join(', ')}.`;
+    return `Unknown tool: ${escapeText(String(name))}. Available tools: ${[...Object.keys(tools), RESEARCH_TOOL].map(readerLabel).join(', ')}.`;
   }
   const required = tool.inputSchema.required ?? [];
   // Run 16 R16-10 (rule B52): a required text (a string with no fixed list of choices) that is empty or only whitespace counts as missing.
@@ -3705,7 +3730,7 @@ function checkRequiredInputs(name: string, args: Record<string, unknown> | undef
 
 for(const tool of Object.values(tools)){Object.assign((tool.inputSchema.properties ??= {}),decisionInputs(tool.name));tool.description+=decisionHelp(tool.name);}
 
-export function createServer(): Server {
+export function createServer({ lookupAccountResearch: lookup = lookupAccountResearch }: { lookupAccountResearch?: typeof lookupAccountResearch } = {}): Server {
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
     { capabilities: { tools: {} } }
@@ -3714,7 +3739,7 @@ export function createServer(): Server {
   if (BUILD_PROFILE.profile !== "current") attachWidgets(server);
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [...Object.values(tools).map((tool) => withMeta(tool)), ...(BUILD_PROFILE.profile === "wave" ? waveTools : []), ...(BUILD_PROFILE.profile === "wave" ? reserveTools() : [])],
+    tools: [...Object.values(tools).map((tool) => withMeta(tool)), withMeta(accountResearchTool), ...(BUILD_PROFILE.profile === "wave" ? waveTools : []), ...(BUILD_PROFILE.profile === "wave" ? reserveTools() : [])],
   }));
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
@@ -3723,17 +3748,24 @@ export function createServer(): Server {
     // Run 20 round 1d (D086), the one choke point: every tools/call (stdio, hosted /mcp and /api/tools all come through here)
     // reaches a tool here. Run 40S (D6, safe by design): the input checks read the text as typed (hidden characters removed); then every text is escaped once, so nothing the caller typed can form markup in any answer. The words stay (src/escape-inputs.ts).
     let typed = joinAbbreviations(cleanDeep(request.params.arguments)) as Record<string, unknown> | undefined;
-    const inputEvidence = guardInputs(typed, tools[request.params.name as keyof typeof tools]?.inputSchema);
+    const { name } = request.params;
+    const inputEvidence = guardInputs(typed, (name === RESEARCH_TOOL ? accountResearchTool : tools[name])?.inputSchema);
     typed = inputEvidence.args as typeof typed;
-    const problem = checkRequiredInputs(request.params.name, typed);
+    const takesResearch = RESEARCH_INPUT_TOOLS.has(name);
+    const rawDomain = name === RESEARCH_TOOL ? typed?.domain : takesResearch ? typed?.prospect_domain : undefined;
+    if (takesResearch && typed) delete typed.prospect_domain;
+    const problem = checkRequiredInputs(name, typed);
     const safeArgs = escapeDeep(typed);
     if (problem || inputEvidence.stop) {
       return { content: [{ type: 'text', text: (problem || 'Missing required input. Supply the missing evidence before continuing.') + (inputEvidence.notice ? '\n\n' + inputEvidence.notice : '') }], isError: true };
     }
-    const { name } = request.params;
+    const domain = typeof rawDomain === 'string' ? normalizePublicDomain(rawDomain) : undefined;
+    const invalidDomain = rawDomain !== undefined && rawDomain !== null && !domain;
+    const domainError = { content: [{ type: 'text' as const, text: 'Enter a public company domain as a hostname, for example example.com.' }], isError: true };
+    if (name === RESEARCH_TOOL && invalidDomain) return domainError;
     const args = safeArgs;
 
-    const advice = softwareAdvice(typed);
+    const advice = name === RESEARCH_TOOL ? null : softwareAdvice(typed);
     if (advice) return { content: [{ type: 'text', text: advice }] };
     // Owner decision, 13 Nov 2026: ROI cases for GTM and marketing investments only (src/roi-scope.ts).
     const outOfScope = roiScopeDecline(name, typed);
@@ -3741,17 +3773,30 @@ export function createServer(): Server {
 
 
     try {
+      if (name === RESEARCH_TOOL && domain) {
+        const research = await lookup(domain);
+        return {
+          content: [{ type: 'text', text: formatAccountResearch(research) }],
+          structuredContent: { ...research, domain: escapeText(research.domain) },
+        };
+      }
+
       const result = pricingLines(name, executeTool(name, args as Record<string, unknown>));
+      // The existing hold replies take precedence over research and suggested next actions.
+      const decisionHeld = decisionLimit(name, args as Record<string, unknown>).stop;
+      const researchHeld = decisionHeld || /(?:^|\n)(?:# Discovery outreach hold|## Hold: project cancelled)(?:\n|$)/.test(result);
+      if (invalidDomain && !researchHeld) return domainError;
+      const researchActions = domain && !researchHeld ? '\n\n' + formatAccountResearchActions(name, await lookup(domain)) : '';
       return {
         content: [
           {
             type: 'text',
-            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionNotes(regionalInputs(typed, 'buyer'))),
+            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionHeld ? '' : regionNotes(regionalInputs(typed, 'buyer'))) + researchActions,
           },
         ],
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+      const errorMessage = domain ? 'Public account research could not run.' : error instanceof Error ? error.message : 'Unknown error';
       return {
         content: [
           {

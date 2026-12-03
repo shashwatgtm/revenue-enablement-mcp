@@ -9,6 +9,21 @@ const edgeTool = 'roi_business_case_builder';
 const edgeField = 'your_solution';
 const expectedTaskOrHold = /ROI|return on investment|GTM|missing input|review before/i;
 
+const researchDescriptions = new Map([
+  ['account_plan_builder', [
+    ' With an optional prospect domain, it fetches and cites public statements for the account review.',
+    ' It does not look the account up.',
+  ]],
+  ['deal_strategy_coach', [
+    ' With an optional prospect domain, it fetches and cites public statements to verify with the buyer.',
+    '',
+  ]],
+  ['discovery_question_bank', [
+    ' With an optional prospect domain, it fetches and cites public statements for questions to confirm on the call.',
+    ' It uses only the inputs you give and says which it did not get.',
+  ]],
+]);
+
 const bookingFields = {
   account_plan_builder: 'account_notes',
   deal_strategy_coach: 'your_solution',
@@ -36,11 +51,25 @@ after(() => {
   verifyOffline();
 });
 
-test('listed names, descriptions and complete schemas match the base commit', async () => {
+test('the listed contract keeps the base definitions with the public research additions', async () => {
   const {tools} = await rpc('tools/list');
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.deepEqual(contractDigests(tools), snapshot.tools, snapshot.base);
-  assert.deepEqual([...samples.keys()].sort(), tools.map(tool => tool.name).sort());
+  assert.deepEqual([...samples.keys(), 'account_research_lookup'].sort(), tools.map(tool => tool.name).sort());
+  const legacyTools = tools.filter(tool => tool.name !== 'account_research_lookup').map((tool) => {
+    const descriptionChange = researchDescriptions.get(tool.name);
+    if (!descriptionChange) return tool;
+    const [researchDescription, previousDescription] = descriptionChange;
+    assert.ok(tool.description.includes(researchDescription), tool.name);
+    const { prospect_domain, ...properties } = tool.inputSchema.properties;
+    assert.equal(prospect_domain.format, 'hostname', tool.name);
+    assert.ok(!tool.inputSchema.required?.includes('prospect_domain'), tool.name);
+    return {
+      ...tool,
+      description: tool.description.replace(researchDescription, previousDescription),
+      inputSchema: { ...tool.inputSchema, properties },
+    };
+  });
+  assert.deepEqual(contractDigests(legacyTools), snapshot.tools, snapshot.base);
 });
 
 for (const [name, input] of samples) {

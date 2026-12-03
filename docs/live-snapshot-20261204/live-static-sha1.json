@@ -1,0 +1,101 @@
+{
+ "deploy": "6b11194310d72f478ab35a70",
+ "live_count": 87,
+ "dirs": {
+  "repo": {
+   "same": 48,
+   "differ": [
+    "/sitemap.xml",
+    "/tools/win-loss-analyzer/index.html",
+    "/tools/roi-business-case-builder/index.html",
+    "/tools/proposal-section-writer/index.html",
+    "/tools/pricing-negotiation-guide/index.html",
+    "/tools/mutual-action-plan-generator/index.html",
+    "/tools/email-sequence-generator/index.html",
+    "/tools/discovery-question-bank/index.html",
+    "/tools/demo-script-builder/index.html",
+    "/tools/deal-strategy-coach/index.html",
+    "/tools/competitive-trap-setter/index.html",
+    "/tools/champion-enablement-kit/index.html",
+    "/tools/account-plan-builder/index.html",
+    "/terms/index.html",
+    "/privacy/index.html",
+    "/index.html",
+    "/faq/index.html",
+    "/docs/index.html",
+    "/connect/index.html",
+    "/assistant/tool-next.json",
+    "/assistant/panel.mjs",
+    "/assistant/launcher.mjs",
+    "/assistant/handoff.mjs",
+    "/assets/helix-look.css",
+    "/assets/fonts.css",
+    "/assets/analytics.js"
+   ],
+   "missing_locally": [
+    "/assets/fonts/vt323-latin-400.woff2",
+    "/assets/fonts/vt323-ofl.txt",
+    "/assets/fonts/ibmplexmono-latin-ext-6.woff2",
+    "/assets/fonts/ibmplexmono-latin-ext-4.woff2",
+    "/assets/fonts/ibmplexmono-latin-ext-2.woff2",
+    "/assets/fonts/ibmplexmono-latin-7.woff2",
+    "/assets/fonts/ibmplexmono-latin-5.woff2",
+    "/assets/fonts/ibmplexmono-latin-3.woff2",
+    "/assets/fonts/archivo-latin-ext-0.woff2",
+    "/assets/fonts/archivo-latin-1.woff2",
+    "/.netlify/internal/edge-functions/manifest.json",
+    "/.netlify/internal/edge-functions/dd138b550943635905bdd506ea939f3e7674de2e668818540dcd4581ab0d5dce.eszip",
+    "/netlify.toml"
+   ],
+   "extra_locally": [
+    "/_headers",
+    "/_redirects",
+    "/assets/fonts/Archivo-latin-1.woff2",
+    "/assets/fonts/Archivo-latin-ext-0.woff2",
+    "/assets/fonts/IBMPlexMono-latin-3.woff2",
+    "/assets/fonts/IBMPlexMono-latin-5.woff2",
+    "/assets/fonts/IBMPlexMono-latin-7.woff2",
+    "/assets/fonts/IBMPlexMono-latin-ext-2.woff2",
+    "/assets/fonts/IBMPlexMono-latin-ext-4.woff2",
+    "/assets/fonts/IBMPlexMono-latin-ext-6.woff2",
+    "/assets/fonts/VT323-latin-400.woff2",
+    "/assets/fonts/VT323-OFL.txt"
+   ]
+  },
+  "tree": {
+   "same": 73,
+   "differ": [
+    "/sitemap.xml"
+   ],
+   "missing_locally": [
+    "/assets/fonts/vt323-latin-400.woff2",
+    "/assets/fonts/vt323-ofl.txt",
+    "/assets/fonts/ibmplexmono-latin-ext-6.woff2",
+    "/assets/fonts/ibmplexmono-latin-ext-4.woff2",
+    "/assets/fonts/ibmplexmono-latin-ext-2.woff2",
+    "/assets/fonts/ibmplexmono-latin-7.woff2",
+    "/assets/fonts/ibmplexmono-latin-5.woff2",
+    "/assets/fonts/ibmplexmono-latin-3.woff2",
+    "/assets/fonts/archivo-latin-ext-0.woff2",
+    "/assets/fonts/archivo-latin-1.woff2",
+    "/.netlify/internal/edge-functions/manifest.json",
+    "/.netlify/internal/edge-functions/dd138b550943635905bdd506ea939f3e7674de2e668818540dcd4581ab0d5dce.eszip",
+    "/netlify.toml"
+   ],
+   "extra_locally": [
+    "/_headers",
+    "/_redirects",
+    "/assets/fonts/Archivo-latin-1.woff2",
+    "/assets/fonts/Archivo-latin-ext-0.woff2",
+    "/assets/fonts/IBMPlexMono-latin-3.woff2",
+    "/assets/fonts/IBMPlexMono-latin-5.woff2",
+    "/assets/fonts/IBMPlexMono-latin-7.woff2",
+    "/assets/fonts/IBMPlexMono-latin-ext-2.woff2",
+    "/assets/fonts/IBMPlexMono-latin-ext-4.woff2",
+    "/assets/fonts/IBMPlexMono-latin-ext-6.woff2",
+    "/assets/fonts/VT323-latin-400.woff2",
+    "/assets/fonts/VT323-OFL.txt"
+   ]
+  }
+ }
+}

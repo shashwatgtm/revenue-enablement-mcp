@@ -1,0 +1,22 @@
+{
+ "deploy": "6b11194310d72f478ab35a70",
+ "code_files": 450,
+ "static_live": 84,
+ "copied": 83,
+ "downloaded": [
+  "public/sitemap.xml"
+ ],
+ "config_from_tree": [
+  "public/_headers",
+  "public/_redirects"
+ ],
+ "repo_only_kept": [
+  ".github/workflows/field-evals.yml",
+  "docs/live-tools-list-20261201.json",
+  "tests/field-evals.test.mjs",
+  "tests/fixtures/field-eval-booking.json",
+  "tests/fixtures/field-eval-cases.json",
+  "tests/fixtures/field-eval-contract.json",
+  "tests/helpers/field-evals.mjs"
+ ]
+}

@@ -155,4 +155,4 @@ CRO: agree a buyer measurement of the unconfirmed improvement against the unstat
 Demand generation head: keep this Helix ABM Platform case out of positive return campaigns until the buyer confirms realized benefit and the 50,000 price period; retain any negative economics alongside it.
 
 
-Region context: Which region applies: India, Southeast Asia, Middle East, UK, Western Europe or North America? Add it to your description and rerun.
+Region context: Which region applies: India, Southeast Asia, Middle East and Africa, UK, Western Europe or the United States? Add it to your description and rerun.

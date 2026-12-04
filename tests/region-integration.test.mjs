@@ -43,7 +43,7 @@ for(const c of baseline.cases.filter(c=>!(revenue&&c.tool==='roi_business_case_b
   assert.deepEqual(result,priced(c.tool,c.result));
  });
  if(alpha&&c.tool==='generate_roadmap')continue; // All reviewed inputs are enums. Do not invent a hidden market field.
- for(const [country,region]of [['India','India'],['Singapore','Southeast Asia'],['United Arab Emirates','Middle East'],['United Kingdom','UK'],['Germany','Western Europe'],['United States','North America']]){
+ for(const [country,region]of [['India','India'],['Singapore','Southeast Asia'],['United Arab Emirates','Middle East and Africa'],['United Kingdom','UK'],['Germany','Western Europe'],['United States','United States']]){
   test(c.tool+': '+country+' is read from existing inputs in three identical calls',async()=>{
    const args=structuredClone(c.args),seller='We sell payment processing fintech in '+country+'.';
    if(alpha){args.industry='fintech';args[c.tool==='epic_audit'?'challenge':'gtm_challenge']=seller;}

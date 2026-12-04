@@ -433,7 +433,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
       const N = Math.max(5, Math.min(20, Math.round(Number(args.num_questions)) || 12));
       out.push(...head(`Discovery questions for ${L} (${N} questions)`, r, fs, c, label));
       const factQs = reads.slice(0, Math.min(6, N - 4));
-      if (factQs[0]) out.push(`**Open the call with:** "Before we start, I read that ${low(trimDot(factQs[0].what))}. ${cap(trimDot(factQs[0].mail || factQs[0].so))}. Is that how you see it?" ${R(factQs[0].f)}`, '');
+      if (factQs[0]) out.push(`**Open the call with:** "Before we start, I read about ${low(trimDot(factQs[0].what))}. ${cap(trimDot(factQs[0].mail || factQs[0].so))}. Is that how you see it?" ${R(factQs[0].f)}`, '');
       let n = 0;
       if (factQs.length) { out.push(`## Tied to what is happening at ${L} now`, ''); for (const x of factQs) out.push(`${++n}. "${x.q}" ${R(x.f)} (MEDDPICC: ${x.slot}). Why ask: ${trimDot(x.so)}. Listen for: ${LISTEN[x.slot] || 'specifics'}.`); out.push(''); }
       const extra: [string, string][] = [["What happens to this year's targets if nothing changes?", 'Implicate pain'], ['Who else needs to agree before this is approved, and what will each of them look for?', 'Decision process'], ['How do purchases like this get contracted: security review, legal, procurement, and how long does each take?', 'Paper process'], ['Who on your side gains most if this works, and would they present it internally?', 'Champion'], ['What else are you considering, including building it or doing nothing?', 'Competition'], ['What number would you report to your leadership if this worked?', 'Metrics']];
@@ -465,7 +465,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
         const x = pool[i];
         if (x) {
           const line2 = c.resell ? `For a firm that delivers this to its own clients, ${sol} is built to sit inside your offer.` : `That is where ${sol} helps: ${P.outcome}.`;
-          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', `I read that ${low(trimDot(x.what))}. ${cap(trimDot(x.mail))}.`, '', `${cap(trimDot(x.so))}. ${line2}`, '', ctas[i], '', 'Best regards,', '[your name]', '');
+          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', `I read about ${low(trimDot(x.what))}. ${cap(trimDot(x.mail))}.`, '', `${cap(trimDot(x.so))}. ${line2}`, '', ctas[i], '', 'Best regards,', '[your name]', '');
         } else {
           const fb = fallback[(i - pool.length) % fallback.length];
           out.push(`### Email ${i + 1} (day ${days[i]}), built on the role because no further company fact was found`, `Subject: ${fb.subj}`, '', 'Hello,', '', fb.body, '', ctas[i], '', 'Best regards,', '[your name]', '');
@@ -627,7 +627,7 @@ function otherBody(tool: string, args: A, r: LookupResult, label: string, fs: F[
       if (fye) lines.push(`- Timing: the fiscal year ends ${fye.extra}; ask for a decision before the budget is set ${R(fye)}.`);
       lines.push(`- What ${who} will ask: payback, risk and who else uses it. Answer with ${c.P.roles[0].win}.`);
       out.push(...lines);
-      if (rd[0]) out.push('', `## Short note your champion can send to ${who}`, '', `"Given that ${low(trimDot(rd[0].what))}, I want to propose ${c.sol}. ${cap(trimDot(rd[0].so))}. ${fye ? `To land it in next year's budget we need a decision before ${fye.extra}.` : 'It starts with a small proof, so the risk is low.'} Can we take 20 minutes this week?" ${R(rd[0].f, fye)}`);
+      if (rd[0]) out.push('', `## Short note your champion can send to ${who}`, '', `"Given ${low(trimDot(rd[0].what))}, I want to propose ${c.sol}. ${cap(trimDot(rd[0].so))}. ${fye ? `To land it in next year's budget we need a decision before ${fye.extra}.` : 'It starts with a small proof, so the risk is low.'} Can we take 20 minutes this week?" ${R(rd[0].f, fye)}`);
       break;
     }
     default: out.push(`# ${q(tool)}`, '', bottomLine(rd, c));

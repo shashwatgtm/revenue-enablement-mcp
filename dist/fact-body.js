@@ -511,7 +511,7 @@ function factAnswer(tool, args, r, label, r2, label2) {
             out.push(...head(`Discovery questions for ${L} (${N} questions)`, r, fs, c, label));
             const factQs = reads.slice(0, Math.min(6, N - 4));
             if (factQs[0])
-                out.push(`**Open the call with:** "Before we start, I read that ${low(trimDot(factQs[0].what))}. ${cap(trimDot(factQs[0].mail || factQs[0].so))}. Is that how you see it?" ${R(factQs[0].f)}`, '');
+                out.push(`**Open the call with:** "Before we start, I read about ${low(trimDot(factQs[0].what))}. ${cap(trimDot(factQs[0].mail || factQs[0].so))}. Is that how you see it?" ${R(factQs[0].f)}`, '');
             let n = 0;
             if (factQs.length) {
                 out.push(`## Tied to what is happening at ${L} now`, '');
@@ -558,7 +558,7 @@ function factAnswer(tool, args, r, label, r2, label2) {
                 const x = pool[i];
                 if (x) {
                     const line2 = c.resell ? `For a firm that delivers this to its own clients, ${sol} is built to sit inside your offer.` : `That is where ${sol} helps: ${P.outcome}.`;
-                    out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', `I read that ${low(trimDot(x.what))}. ${cap(trimDot(x.mail))}.`, '', `${cap(trimDot(x.so))}. ${line2}`, '', ctas[i], '', 'Best regards,', '[your name]', '');
+                    out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', `I read about ${low(trimDot(x.what))}. ${cap(trimDot(x.mail))}.`, '', `${cap(trimDot(x.so))}. ${line2}`, '', ctas[i], '', 'Best regards,', '[your name]', '');
                 }
                 else {
                     const fb = fallback[(i - pool.length) % fallback.length];
@@ -775,7 +775,7 @@ function otherBody(tool, args, r, label, fs, c, out) {
             lines.push(`- What ${who} will ask: payback, risk and who else uses it. Answer with ${c.P.roles[0].win}.`);
             out.push(...lines);
             if (rd[0])
-                out.push('', `## Short note your champion can send to ${who}`, '', `"Given that ${low(trimDot(rd[0].what))}, I want to propose ${c.sol}. ${cap(trimDot(rd[0].so))}. ${fye ? `To land it in next year's budget we need a decision before ${fye.extra}.` : 'It starts with a small proof, so the risk is low.'} Can we take 20 minutes this week?" ${R(rd[0].f, fye)}`);
+                out.push('', `## Short note your champion can send to ${who}`, '', `"Given ${low(trimDot(rd[0].what))}, I want to propose ${c.sol}. ${cap(trimDot(rd[0].so))}. ${fye ? `To land it in next year's budget we need a decision before ${fye.extra}.` : 'It starts with a small proof, so the risk is low.'} Can we take 20 minutes this week?" ${R(rd[0].f, fye)}`);
             break;
         }
         default: out.push(`# ${(0, evidence_ts_1.q)(tool)}`, '', bottomLine(rd, c));

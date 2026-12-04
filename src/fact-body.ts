@@ -271,7 +271,8 @@ export function readFact(f: F, c: Ctx): Read | null {
       const where = d.locs.map(([n, k]) => `${q(n)} ${k}`).join(', ');
       const what = `${f.val} open roles on its public job board${teams ? `; largest teams on the board: ${teams}` : ''}${where ? `; most listed locations: ${where}` : ''}`;
       const m = d.match;
-      return base(m ? 7 : 5, 'hiring', what, P.hiring,
+      // the profile's hiring reading is used only when the board itself lists a team in the seller's buying function
+      return base(m ? 7 : 5, 'hiring', what, m ? P.hiring : 'the board names no team in this buying function, so these roles show where the company is growing, not a need for what you sell',
         m ? `Open with the ${q(m[0])} team the board lists (${m[1]} open roles): ask what those hires will be measured on and what they will inherit.` : 'Ask which of the hiring teams depends most on this work, and start there.',
         m ? `Your job board lists ${m[1]} open roles in ${q(m[0])}. What will those hires be measured on, and what process will they inherit?` : d.depts[0] ? `Your job board lists ${f.val} open roles, the largest team being ${q(d.depts[0][0])} (${d.depts[0][1]}). Which team depends most on ${P.area}?` : `Your job board lists ${f.val} open roles. Which team grows fastest this year, and what does it need first?`,
         m ? `your job board lists ${m[1]} open roles in ${q(m[0])}, and new hires inherit whatever process exists today` : `your job board lists ${f.val} open roles, and new hires inherit whatever process exists today`,
@@ -336,6 +337,8 @@ function fitCheck(r: LookupResult, fs: F[], c: Ctx, who: string): string[] {
   if (!own) return [];
   return [`**Fit check:** nothing found in ${q(who)}'s own record points to ${c.P.area}; ${own.text.replace(/^Its /, `${q(who)}'s `)} ${R(own)}. Confirm on the first call that ${q(who)} has this work at all before investing more time in the account.`, ''];
 }
+// an email speaks to the reader: "its controls" and "they are hiring" become "your controls" and "you are hiring"
+const you = (t: string) => t.replace(/\bthey are\b/gi, 'you are').replace(/\bthey're\b/gi, "you're").replace(/\bthey have\b/gi, 'you have').replace(/\btheir\b/gi, 'your').replace(/\bits\b/g, 'your').replace(/\bthey\b/gi, 'you').replace(/\bthem\b/gi, 'you');
 function bottomLine(reads: Read[], c: Ctx): string {
   const a = reads[0], b = reads[1];
   if (!a) return `**Bottom line:** no dated trigger was found in the sources read, so lead with discovery: open with ${c.P.entry}, and use the questions below to find the event that makes this urgent.`;
@@ -501,7 +504,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
         if (x) {
           const pitch = [`That is where ${sol} helps: ${P.outcome}.`, `A first step that keeps the risk low: ${P.pilot}.`, `Teams in that position usually start by measuring ${P.metrics.split(',')[0].trim()}; that is the number ${sol} is judged on.`, `The question I would ask first is: "${P.questions[0][0].replace(/\{L\}/g, L)}"`];
           const line2 = c.resell ? (i === 0 ? `For a firm that delivers this to its own clients, ${sol} is built to sit inside your offer.` : pitch[i % pitch.length]) : pitch[i % pitch.length];
-          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', `I read about ${low(trimDot(x.what))}. ${cap(trimDot(x.mail))}.`, '', `${cap(trimDot(x.so))}. ${line2}`, '', ctas[i], '', 'Best regards,', '');
+          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', x.f.kind === 'jobs' ? `${cap(trimDot(x.mail))}.` : `I read about ${you(low(trimDot(x.what)))}. ${cap(trimDot(x.mail))}.`, '', `${cap(you(trimDot(x.so)))}. ${line2}`, '', ctas[i], '', 'Best regards,', '');
         } else {
           const fb = fallback[(i - pool.length) % fallback.length];
           out.push(`### Email ${i + 1} (day ${days[i]}), built on the role because no further company fact was found`, `Subject: ${fb.subj}`, '', 'Hello,', '', fb.body, '', ctas[i], '', 'Best regards,', '');

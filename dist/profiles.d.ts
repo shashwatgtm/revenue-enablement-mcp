@@ -39,6 +39,8 @@ export interface Profile {
 }
 export declare const PROFILES: Profile[];
 export declare const GENERIC: Profile;
+export declare const firstMetric: (m: string) => string;
+export declare function deptOf(solution: string): string | undefined;
 export declare function profileFromWords(solution: string): Profile;
 export declare function profileFor(solution: string): Profile;
 export declare const resells: (solution: string) => boolean;

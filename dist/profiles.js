@@ -5,7 +5,8 @@
 // The profile is chosen from the seller's own description of what they sell (your_solution); nothing here is a fact
 // about the prospect. Facts come only from src/lookup.ts.
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.resells = exports.GENERIC = exports.PROFILES = void 0;
+exports.resells = exports.firstMetric = exports.GENERIC = exports.PROFILES = void 0;
+exports.deptOf = deptOf;
 exports.profileFromWords = profileFromWords;
 exports.profileFor = profileFor;
 const P = (p) => p;
@@ -454,7 +455,7 @@ const MATCH = [
     ['support_ai', /\b(customer support|support (ai|agent|automation|chatbot)|help ?desk|customer service (ai|agent|bot|automation))\b/i],
     ['cdp', /\b(customer data platform|\bcdp\b)\b/i],
     ['telematics', /\b(telematics|fleet (management|safety|tracking)|driver safety|vehicle tracking|dash ?cams?)\b/i],
-    ['fraud', /\b(fraud|account takeover|behaviou?ral biometrics|identity verification|\bkyc\b|\baml\b|device intelligence)\b/i],
+    ['fraud', /\b(fraud|account takeover|behaviou?ral biometrics|device intelligence)\b/i],
     ['grc', /\b(grc|compliance automation|soc ?2|iso ?27001|audit readiness|governance, risk)\b/i],
     ['plg', /\b(product.led growth|\bplg\b|product analytics|in.app (onboarding|guidance|messaging)|digital adoption)\b/i],
     ['ai_platform', /\b(ai agent platform|agent platform|agentic platform|genai platform|llm platform)\b/i],
@@ -464,20 +465,42 @@ const MATCH = [
     ['security', /\b(siem|xdr|edr|soar|threat (detection|intelligence|hunting)|vulnerability (management|scanning)|zero trust|endpoint (security|protection)|(cyber)?security (operations|platform|monitoring|awareness( training)?))\b/i],
 ];
 const DEPTS = [
-    { re: /\b(sales|revenue teams?|pipeline|crm|prospect\w*|outbound|lead gen\w*|sellers?|sdrs?|bdrs?|books? meetings|meetings booked)\b/i, area: 'sales', buyer: 'Chief Revenue Officer or VP Sales', champion: 'Head of Sales Operations or Revenue Operations', users: 'account executives, SDRs and sales managers', tech: 'CRM owner and IT security', metrics: 'pipeline coverage, win rate, sales cycle length and quota attainment', jobs: /\b(sales|account|revenue|business development|sdr|bdr)\b/i },
-    { re: /\b(marketing|campaigns?|seo|content|advertis\w*|demand gen\w*|email marketing|social media|brand)\b/i, area: 'marketing', buyer: 'Chief Marketing Officer', champion: 'Head of Demand Generation or Marketing Operations', users: 'campaign, content and marketing operations managers', tech: 'marketing operations and IT security', metrics: 'pipeline sourced, cost per lead, conversion rate and campaign launch time', jobs: /\b(marketing|growth|brand|content|demand)\b/i },
-    { re: /\b(finance|accounting|accounts payable|accounts receivable|expense\w*|spend management|treasury|financial close|fp&a|tax|bookkeeping|e-?invoic\w*|invoic\w*|payroll)\b/i, area: 'finance operations', buyer: 'Chief Financial Officer', champion: 'Financial Controller or Head of FP&A', users: 'accountants and finance operations staff', tech: 'ERP owner and IT security', metrics: 'days to close, cost per transaction, error rate and cash visibility', jobs: /\b(finance|accounting|controller|treasury|tax|fp&a)\b/i },
-    { re: /\b(hr|human resources|people (ops|operations|team)|recruit\w*|hiring|talent|employee\w*|workforce|learning|training|onboarding new hires)\b/i, area: 'people and hiring', buyer: 'Chief People Officer or CHRO', champion: 'Head of Talent Acquisition or HR Operations', users: 'recruiters, HR business partners and managers', tech: 'HRIS owner and IT security', metrics: 'time to hire, cost per hire, attrition and employee engagement', jobs: /\b(people|talent|recruit\w*|hr|human resources)\b/i },
-    { re: /\b(it service|itsm|it operations|device management|identity|access management|saas management|it helpdesk|network\w*)\b/i, area: 'IT operations', buyer: 'Chief Information Officer', champion: 'Head of IT Operations or IT Service Management', users: 'IT administrators and service desk staff', tech: 'IT architecture and security', metrics: 'tickets per employee, time to resolve, licence waste and audit findings', jobs: /\b(it|infrastructure|systems|service desk|helpdesk)\b/i },
-    { re: /\b(developers?|engineering|code|devops|ci\/cd|software testing|test automation|observability|apis?|cloud (cost|infrastructure)|databases?|kubernetes)\b/i, area: 'software engineering', buyer: 'CTO or VP Engineering', champion: 'Head of Platform Engineering or an Engineering Manager', users: 'software engineers and SREs', tech: 'principal engineers and security engineering', metrics: 'deployment frequency, incident rate, lead time for changes and cloud cost', jobs: /\b(engineer\w*|developer|platform|sre|devops|infrastructure)\b/i },
-    { re: /\b(data|analytics|business intelligence|\bbi\b|dashboards?|data warehouse|machine learning|\bml\b|reporting)\b/i, area: 'data and analytics', buyer: 'Chief Data Officer or Head of Data', champion: 'Head of Analytics or Data Engineering', users: 'analysts and data engineers', tech: 'data platform owner and security', metrics: 'time to insight, data quality issues, report backlog and warehouse cost', jobs: /\b(data|analytics|analyst|machine learning|bi)\b/i },
-    { re: /\b(supply chain|inventory|warehous\w*|procurement|logistics|shipping|freight|manufactur\w*|maintenance|field service|scheduling|workforce management|operations)\b/i, area: 'operations', buyer: 'COO or VP Operations', champion: 'Head of Operations, Supply Chain or Field Service', users: 'planners, supervisors and field or floor teams', tech: 'ERP or operations systems owner and IT', metrics: 'on time delivery, utilisation, cost per order or job, and downtime', jobs: /\b(operations|supply|logistics|warehouse|field|planning|procurement|manufactur\w*)\b/i },
-    { re: /\b(customer success|customer experience|cx|service desk|retention|churn)\b/i, area: 'customer experience', buyer: 'Chief Customer Officer or VP Customer Experience', champion: 'Head of Customer Success or Support', users: 'customer success managers and support agents', tech: 'CRM or helpdesk owner and IT', metrics: 'retention, churn, CSAT and cost to serve', jobs: /\b(customer|success|support|experience)\b/i },
-    { re: /\b(legal|contracts?|clm|regulatory|privacy|e-?signature|policy management)\b/i, area: 'legal and contracts', buyer: 'General Counsel', champion: 'Head of Legal Operations', users: 'lawyers, contract managers and paralegals', tech: 'IT security and records management', metrics: 'contract cycle time, outside counsel spend and compliance findings', jobs: /\b(legal|counsel|contracts?|compliance|privacy)\b/i },
-    { re: /\b(patients?|clinical|hospitals?|clinics?|ehr|emr|pharma\w*|healthcare|care teams?)\b/i, area: 'clinical and care operations', buyer: 'Chief Operating Officer or Chief Medical Information Officer', champion: 'Head of Clinical Operations or Nursing Informatics', users: 'clinicians, nurses and care coordinators', tech: 'health IT, privacy and information security', metrics: 'patient throughput, clinician time per patient, readmissions and compliance findings', jobs: /\b(clinical|nurs\w*|care|medical|health)\b/i },
-    { re: /\b(e-?commerce|storefronts?|checkout|merchandis\w*|retail|point of sale|\bpos\b|marketplaces?)\b/i, area: 'ecommerce and retail', buyer: 'Chief Digital Officer or Head of Ecommerce', champion: 'Ecommerce or Merchandising Manager', users: 'ecommerce, merchandising and store teams', tech: 'ecommerce platform owner and IT', metrics: 'conversion rate, average order value, return rate and stock outs', jobs: /\b(ecommerce|e-commerce|merchandis\w*|retail|store|digital)\b/i },
+    { key: 'sustainability', re: /\b(carbon|emissions?|esg|sustainability|net zero|decarboni[sz]\w*|scope [123])\b/i, area: 'sustainability and emissions reporting', buyer: 'Chief Sustainability Officer or CFO', champion: 'Head of Sustainability or ESG Reporting', users: 'sustainability analysts and finance staff', tech: 'ERP and data owners and IT security', metrics: 'time to produce the emissions report, data coverage across scopes, audit findings and cost of reporting', jobs: /\b(sustainability|esg|climate|environment\w*)\b/i },
+    { key: 'sales', re: /\b(sales|revenue teams?|pipeline|crm|prospect\w*|outbound|lead gen\w*|sellers?|sdrs?|bdrs?|books? meetings|meetings booked)\b/i, area: 'sales', buyer: 'Chief Revenue Officer or VP Sales', champion: 'Head of Sales Operations or Revenue Operations', users: 'account executives, SDRs and sales managers', tech: 'CRM owner and IT security', metrics: 'pipeline coverage, win rate, sales cycle length and quota attainment', jobs: /\b(sales|account|revenue|business development|sdr|bdr)\b/i },
+    { key: 'marketing', re: /\b(marketing|campaigns?|seo|content|advertis\w*|demand gen\w*|email marketing|social media|brand)\b/i, area: 'marketing', buyer: 'Chief Marketing Officer', champion: 'Head of Demand Generation or Marketing Operations', users: 'campaign, content and marketing operations managers', tech: 'marketing operations and IT security', metrics: 'pipeline sourced, cost per lead, conversion rate and campaign launch time', jobs: /\b(marketing|growth|brand|content|demand)\b/i },
+    { key: 'finance', re: /\b(finance|accounting|accounts payable|accounts receivable|expense\w*|spend management|treasury|financial close|fp&a|tax|bookkeeping|e-?invoic\w*|invoic\w*|payroll (software|processing|platform|automation|engine))\b/i, area: 'finance operations', buyer: 'Chief Financial Officer', champion: 'Financial Controller or Head of FP&A', users: 'accountants and finance operations staff', tech: 'ERP owner and IT security', metrics: 'days to close, cost per transaction, error rate and cash visibility', jobs: /\b(finance|accounting|controller|treasury|tax|fp&a)\b/i },
+    { key: 'hiring', re: /\b(recruit\w*|hiring|talent acquisition|applicant tracking|\bats\b|candidates?|job offers?|interview\w*|sourcing)\b/i, area: 'hiring', buyer: 'Chief People Officer or VP Talent', champion: 'Head of Talent Acquisition', users: 'recruiters, hiring managers and coordinators', tech: 'HRIS or ATS owner and IT security', metrics: 'time to hire, cost per hire, offer acceptance rate and quality of hire', jobs: /\b(talent|recruit\w*|people)\b/i },
+    { key: 'people', re: /\b(hr|human resources|people (ops|operations|team)|employee\w*|workforce|wellbeing|well-being|wellness|benefits?|mental health|engagement|learning|training|payroll questions|hr helpdesk|onboarding new hires)\b/i, area: 'employee experience and HR operations', buyer: 'Chief People Officer or CHRO', champion: 'Head of HR Operations or People Experience', users: 'HR business partners, HR operations staff and managers', tech: 'HRIS owner and IT security', metrics: 'employee engagement, regretted attrition, HR request volume and time to resolve, and benefit take up', jobs: /\b(people|hr|human resources|benefits|total rewards|employee)\b/i },
+    { key: 'fincrime', re: /\b(aml|anti.money laundering|money laundering|kyc|kyb|sanctions screening|sanctions|transaction monitoring|financial crime|pep screening|customer due diligence)\b/i, area: 'financial crime compliance', buyer: 'Chief Compliance Officer or Money Laundering Reporting Officer', champion: 'Head of Financial Crime Operations or AML Operations', users: 'AML analysts and investigators', tech: 'core banking or payments data owner, model risk and IT security', metrics: 'alerts per analyst, false positive rate, time to close an alert, suspicious activity reports filed on time and regulator findings', jobs: /\b(compliance|aml|financial crime|risk|kyc)\b/i },
+    { key: 'compliance', re: /\b(compliance|regulatory reporting|audit\w*|controls testing|policy management|risk management|governance)\b/i, area: 'risk and compliance', buyer: 'Chief Risk Officer or Chief Compliance Officer', champion: 'Head of Compliance Operations or Internal Audit', users: 'compliance, risk and audit staff', tech: 'IT security and the owners of the systems in scope', metrics: 'audit findings, time to evidence a control, open issues past due and regulator findings', jobs: /\b(compliance|risk|audit|governance)\b/i },
+    { key: 'it', re: /\b(it service|itsm|it operations|device management|identity|access management|saas management|it helpdesk|network\w*)\b/i, area: 'IT operations', buyer: 'Chief Information Officer', champion: 'Head of IT Operations or IT Service Management', users: 'IT administrators and service desk staff', tech: 'IT architecture and security', metrics: 'tickets per employee, time to resolve, licence waste and audit findings', jobs: /\b(it|infrastructure|systems|service desk|helpdesk)\b/i },
+    { key: 'engineering', re: /\b(developers?|engineering|code|devops|ci\/cd|software testing|test automation|observability|apis?|cloud (cost|infrastructure)|databases?|kubernetes)\b/i, area: 'software engineering', buyer: 'CTO or VP Engineering', champion: 'Head of Platform Engineering or an Engineering Manager', users: 'software engineers and SREs', tech: 'principal engineers and security engineering', metrics: 'deployment frequency, incident rate, lead time for changes and cloud cost', jobs: /\b(engineer\w*|developer|platform|sre|devops|infrastructure)\b/i },
+    { key: 'data', re: /\b(data|analytics|business intelligence|\bbi\b|dashboards?|data warehouse|machine learning|\bml\b|reporting)\b/i, area: 'data and analytics', buyer: 'Chief Data Officer or Head of Data', champion: 'Head of Analytics or Data Engineering', users: 'analysts and data engineers', tech: 'data platform owner and security', metrics: 'time to insight, data quality issues, report backlog and warehouse cost', jobs: /\b(data|analytics|analyst|machine learning|bi)\b/i },
+    { key: 'operations', re: /\b(supply chain|inventory|warehous\w*|procurement|logistics|shipping|freight|manufactur\w*|maintenance|field service|scheduling|workforce management|operations)\b/i, area: 'operations', buyer: 'COO or VP Operations', champion: 'Head of Operations, Supply Chain or Field Service', users: 'planners, supervisors and field or floor teams', tech: 'ERP or operations systems owner and IT', metrics: 'on time delivery, utilisation, cost per order or job, and downtime', jobs: /\b(operations|supply|logistics|warehouse|field|planning|procurement|manufactur\w*)\b/i },
+    { key: 'cx', re: /\b(customer success|customer experience|customer support|customer service|cx|retention|churn)\b/i, area: 'customer experience', buyer: 'Chief Customer Officer or VP Customer Experience', champion: 'Head of Customer Success or Support', users: 'customer success managers and support agents', tech: 'CRM or helpdesk owner and IT', metrics: 'retention, churn, CSAT and cost to serve', jobs: /\b(customer|success|support|experience)\b/i },
+    { key: 'legal', re: /\b(legal|contracts?|clm|privacy|e-?signature)\b/i, area: 'legal and contracts', buyer: 'General Counsel', champion: 'Head of Legal Operations', users: 'lawyers, contract managers and paralegals', tech: 'IT security and records management', metrics: 'contract cycle time, outside counsel spend and compliance findings', jobs: /\b(legal|counsel|contracts?|compliance|privacy)\b/i },
+    { key: 'clinical', re: /\b(patients?|dental|dentists?|veterinar\w*|practice management|clinical|hospitals?|clinics?|ehr|emr|pharma\w*|healthcare|care teams?)\b/i, area: 'clinical and care operations', buyer: 'Chief Operating Officer or Chief Medical Information Officer', champion: 'Head of Clinical Operations or Nursing Informatics', users: 'clinicians, nurses and care coordinators', tech: 'health IT, privacy and information security', metrics: 'patient throughput, clinician time per patient, readmissions and compliance findings', jobs: /\b(clinical|nurs\w*|care|medical|health)\b/i },
+    { key: 'ecommerce', re: /\b(e-?commerce|storefronts?|checkout|merchandis\w*|retail|point of sale|\bpos\b|marketplaces?)\b/i, area: 'ecommerce and retail', buyer: 'Chief Digital Officer or Head of Ecommerce', champion: 'Ecommerce or Merchandising Manager', users: 'ecommerce, merchandising and store teams', tech: 'ecommerce platform owner and IT', metrics: 'conversion rate, average order value, return rate and stock outs', jobs: /\b(ecommerce|e-commerce|merchandis\w*|retail|store|digital)\b/i },
 ];
+const firstMetric = (m) => { let depth = 0, cut = m.length; for (let i = 0; i < m.length; i++) {
+    const ch = m[i];
+    if (ch === '(')
+        depth++;
+    else if (ch === ')')
+        depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+        cut = i;
+        break;
+    }
+} return m.slice(0, cut).replace(/\s*\([^)]*\)?\s*$/, '').trim(); };
+exports.firstMetric = firstMetric;
 const GENERIC_WORDS = /^(software|platform|tool|tools|solution|solutions|system|systems|service|services|product|products|app|apps|application|suite|ai|automation|automated|management|based|powered|cloud|saas|online|digital|smart|teams?|companies|businesses|enterprises?|their|which|helps?|that|with|from|your|our)$/i;
+function deptOf(solution) {
+    const raw = String(solution || '');
+    const WEAK = /^(crm|data|operations|reporting|dashboards?|analytics|content|brand|training|learning|employees?|identity|networks?|apis?|code|retention|compliance|audit\w*|governance|engagement|benefits?|candidates?|workforce)$/i;
+    const score = (x) => [...raw.matchAll(new RegExp(x.re.source, 'gi'))].reduce((n, m) => n + (WEAK.test(m[0]) ? 0.5 : 1), 0);
+    return DEPTS.map(x => ({ x, n: score(x) })).filter(y => y.n > 0).sort((a, b) => b.n - a.n)[0]?.x.key;
+}
 function profileFromWords(solution) {
     const raw = String(solution || '').replace(/\s+/g, ' ').trim();
     const lead = raw.replace(/^(we (sell|offer|build|make|provide)|i sell|selling|a|an|the|our)\s+/i, '').replace(/^(a|an|the|our)\s+/i, '');
@@ -490,13 +513,13 @@ function profileFromWords(solution) {
     const doM = /\b(?:that|which|to help|helps?|so that|to)\s+([^;:.()]{6,110})/i.exec(raw);
     const does = doM ? doM[1].trim() : '';
     // the function named in the seller's words; broad words (crm, data, operations) count half, so recruiting CRM reads as hiring
-    const WEAK = /^(crm|data|operations|reporting|dashboards?|analytics|content|brand|training|learning|employees?|identity|networks?|apis?|code|retention)$/i;
+    const WEAK = /^(crm|data|operations|reporting|dashboards?|analytics|content|brand|training|learning|employees?|identity|networks?|apis?|code|retention|compliance|audit\w*|governance|engagement|benefits?|candidates?|workforce)$/i;
     const score = (x) => [...raw.matchAll(new RegExp(x.re.source, 'gi'))].reduce((n, m) => n + (WEAK.test(m[0]) ? 0.5 : 1), 0);
     const d = DEPTS.map(x => ({ x, n: score(x) })).filter(y => y.n > 0).sort((a, b) => b.n - a.n)[0]?.x;
     const team = /\b(teams?|staff|agents|reps|managers|engineers|departments?|desks?|clinicians|nurses|recruiters|marketers|sellers|drivers|technicians|crews|operators|analysts|accountants|lawyers|developers|planners|buyers)\b/i.test(forWho);
     const area = forWho && team ? `the work of ${forWho}` : d ? d.area : `the work ${nA} supports`;
-    const metrics = d ? d.metrics : 'the number the budget owner reports for this work (time, cost, errors or revenue)';
-    const m0 = metrics.split(',')[0].trim();
+    const metrics = d ? d.metrics : `the time, cost, error rate or revenue that ${nA} is meant to move`;
+    const m0 = d ? (0, exports.firstMetric)(metrics) : `the number ${nA} is meant to move`;
     const keys = [...new Set(noun.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 5 && !GENERIC_WORDS.test(w)))].slice(0, 4);
     const overlap = keys.length ? new RegExp('\\b(' + keys.map(k => k.replace(/[^a-z0-9]/g, '')).join('|') + ')\\b', 'i') : /$^/;
     return {
@@ -533,11 +556,24 @@ function profileFromWords(solution) {
         overlap, overlapNote: `their own site describes something close to ${nA}, so ask early whether they would build it, resell it or buy it`, topics: [],
     };
 }
+// round 5: the category's own business functions. A category profile is used only when the seller's words name one of
+// these functions, or name none at all; otherwise the plan is written from the seller's words (AML is not fraud,
+// an HR helpdesk is not customer support, a wellbeing benefit is not recruiting).
+const SERVES = {
+    ccqa: ['cx'], support_ai: ['cx'], cdp: ['data', 'marketing', 'cx'], telematics: ['operations'], fraud: ['it', 'engineering', 'data'],
+    grc: ['compliance', 'it', 'legal'], plg: ['data', 'marketing', 'engineering'], ai_platform: ['it', 'data', 'engineering', 'cx', 'sales', 'operations'],
+    cpq: ['sales', 'finance'], devex: ['engineering', 'it'], billing: ['finance'], security: ['it', 'engineering', 'people', 'compliance'],
+};
 function profileFor(solution) {
     const s = String(solution || '');
-    for (const [id, re] of MATCH)
-        if (re.test(s))
-            return exports.PROFILES.find(p => p.id === id) || profileFromWords(s);
+    const dept = deptOf(s);
+    for (const [id, re] of MATCH) {
+        if (!re.test(s))
+            continue;
+        if (dept && !(SERVES[id] || []).includes(dept))
+            return profileFromWords(s);
+        return exports.PROFILES.find(p => p.id === id) || profileFromWords(s);
+    }
     return profileFromWords(s);
 }
 const resells = (solution) => /\b(resell\w*|reseller|channel|partners? (sell|resell)|white.?label|oem)\b/i.test(String(solution || ''));

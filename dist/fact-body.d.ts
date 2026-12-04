@@ -35,6 +35,7 @@ type Ctx = {
     P: Profile;
     persona: string;
     resell: boolean;
+    rival?: boolean;
 };
 export declare function readFact(f: F, c: Ctx): Read | null;
 export declare function readsOf(fs: F[], c: Ctx): Read[];

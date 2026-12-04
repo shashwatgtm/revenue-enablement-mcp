@@ -3610,7 +3610,7 @@ function executeDemoScriptBuilder(args: Record<string, unknown>): string {
 // =============================================================================
 
 export const SERVER_NAME = 'revenue-enablement-mcp';
-export const SERVER_VERSION = '1.6.0';
+export const SERVER_VERSION = '1.7.0';
 
 const ISO_NAMES: Record<string, string> = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
 function isoCountry(code: string | undefined): string | undefined { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
@@ -3806,9 +3806,10 @@ export function createServer(): Server {
       const spec = LOOKUP_TOOLS[name];
       const t = (typed ?? {}) as Record<string, unknown>;
       const named = looked.r.sources.some((x) => x.state !== 'skipped');
-      const competitorFound = Boolean(looked.r2 && looked.r2.sources.some((x) => x.state === 'found'));
+
       try {
-        const ans = !named && !(name === 'deal_strategy_coach' && competitorFound) && !looked.noRival
+        // round 5: the deal coach always answers; an unnamed buyer gets the strategy from the inputs ("unnamed fintech" and "Unnamed Series B fintech" alike)
+        const ans = !named && name !== 'deal_strategy_coach' && !looked.noRival
           ? askForCompany(name, spec.nameKey, spec.domainKey, String(t[spec.nameKey] ?? ''), looked.r)
           : factAnswer(name, t, looked.r, looked.label, looked.r2, looked.label2);
         return { content: [{ type: 'text', text: capNote + (inputEvidence.notice ? inputEvidence.notice + '\n\n' : '') + ans.text }], _meta: ans.meta };

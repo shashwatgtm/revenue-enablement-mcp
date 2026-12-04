@@ -46,7 +46,7 @@ function headline(t, kind) {
 }
 const ageOf = (d) => { const t = Date.parse(d); return Number.isFinite(t) ? Math.floor((Date.now() - t) / DAY) : 99999; };
 const NEWS_KINDS = [
-    ['funding', /\b(raises?|raised|funding|series [a-h]\b|investment from|valuation|financing round)\b/i],
+    ['funding', /\b((raises?|raised)\s+(?:(?:us)?\$|€|£|₹|\d|a |an |its |new |seed|series|funding|capital|growth)(?!\s*(?:guidance|outlook|forecast|dividend|prices?))|(secures?|secured|closes?|closed)\s+(?:(?:us)?\$|€|£|₹|\d+(?:\.\d+)?\s*(?:m|bn|million|billion)|seed|series|funding|financing)|funding round|seed round|series [a-h] (round|funding|financing)|series [a-h]\b(?! (?:notes|shares|preferred stock dividend))|investment from|financing round)/i],
     ['acquisition', /\b(acquires?|acquired|acquisition|merger|merges? with)\b/i],
     ['partnership', /\b(partner(s|ship|ing)?|alliance|teams up|collaborat\w*)\b/i],
     ['expansion', /\b(expan\w*|opens? (a |an |its |new )|new office|enters? (the )?\w+ market|launch(es)? in [A-Z])/i],
@@ -81,31 +81,55 @@ function buildFacts(r, label) {
         if (seen.size >= 5)
             break;
     }
-    // 1b. ownership the company states itself: "now part of", "acquired by", "a subsidiary of" (home, about and news)
+    // 1b. ownership the company states itself (home, about and news pages, and its own news titles). Round 5: the company
+    // must be the one owned (never the buyer of another company), and when more than one owner is named the newest wins.
     {
-        const OWN = /\b(?:now (?:a )?part of|is (?:now )?part of|joined|has been acquired by|was acquired by|acquired by|a subsidiary of|wholly.owned subsidiary of|a division of)\s+((?:the\s)?[A-Z][\w&.'-]*(?:\s+(?:[A-Z][\w&.'-]*|&|of|Group|Inc\.?|Ltd\.?|plc|AG|SE)){0,4})/;
-        const lab = label.toLowerCase();
+        const NAME = String.raw `((?:the\s)?[A-Z][\w&.'-]*(?:\s+(?:[A-Z][\w&.'-]*|&|of|Group|Inc\.?|Ltd\.?|plc|AG|SE|LLC|Partners|Capital)){0,4})`;
+        const PASSIVE = new RegExp(String.raw `\b(?:now (?:a )?part of|is (?:now )?part of|became part of|joined|has been acquired by|was acquired by|acquired by|to be acquired by|taken private by|a subsidiary of|wholly.owned subsidiary of|a division of|majority.owned by|a portfolio company of)\s+` + NAME, 'g');
+        const lab = label.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const esc = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const ACTIVE = new RegExp(NAME + String.raw `\s+(?:has\s+|have\s+)?(?:completed (?:its |the )?acquisition of|completes (?:its |the )?acquisition of|agreed to acquire|agrees to acquire|to acquire|acquired|acquires|took a majority stake in|takes a majority stake in|to take private|took private)\s+(?:a majority stake in\s+)?` + esc + String.raw `\b`, 'g');
         const srcs = [
-            ...r.pages.filter(p => ['home', 'about', 'newsroom'].includes(p.kind)).flatMap(p => [p.description, ...(p.blocks || []), ...(p.text ? p.text.split(/(?<=[.!?])\s+/) : [])].filter(Boolean).map(t => ({ t, url: p.url, when: `page read ${(0, lookup_ts_1.dayOf)(p.fetched_at)}`, date: (0, lookup_ts_1.dayOf)(p.fetched_at), from: `Its ${p.kind === 'home' ? 'home' : p.kind} page` }))),
-            ...r.news.map(n => ({ t: n.title, url: n.url, when: `announced ${n.date}`, date: n.date, from: "Its news feed" })),
+            ...r.pages.filter(p => ['home', 'about', 'newsroom'].includes(p.kind)).flatMap(p => [p.description, ...(p.blocks || []), ...(p.text ? p.text.split(/(?<=[.!?])\s+/) : [])].filter(Boolean).map((t, k) => ({ t, k, url: p.url, when: `page read ${(0, lookup_ts_1.dayOf)(p.fetched_at)}`, date: (0, lookup_ts_1.dayOf)(p.fetched_at), news: false, from: `Its ${p.kind === 'home' ? 'home' : p.kind} page` }))),
+            ...r.news.map((n, k) => ({ t: n.title, k, url: n.url, when: `announced ${n.date}`, date: n.date, news: true, from: 'Its news feed' })),
         ];
+        const clean = (o) => o.replace(/^the\s+/i, '').replace(/\s+(family|group of companies|team|portfolio)$/i, '').replace(/\s+(?:and|in|to|for|with|on)$/i, '').trim();
+        const bad = (o) => !o || o.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().startsWith(lab) || lab.startsWith(o.toLowerCase()) || /^(team|family|community|journey|mission|world|future|club|program|programme|network|us|our|we|it|this|that)\b/i.test(o) || o.split(/\s+/).length > 5;
+        const found = [];
         for (const x of srcs) {
-            if (x.t.length > 300)
+            if (x.t.length > 400)
                 continue;
-            const m = OWN.exec(x.t);
-            if (!m)
-                continue;
-            const owner = m[1].replace(/\s+(?:and|in|to|for|with)$/i, '').trim();
-            if (!owner || owner.toLowerCase().startsWith(lab) || /^(the )?(team|family|community|journey|mission|world|future|club|program|programme|network)\b/i.test(owner) || owner.split(/\s+/).length > 5)
-                continue;
-            if (/\bjoined\b/.test(m[0]) && !/\b(acquisition|acquired|company|group)\b/i.test(x.t))
-                continue;
-            add({ kind: 'parent', text: `${x.from} says "${(0, evidence_ts_1.q)((0, lookup_ts_2.clip)(x.t, 220))}"`, short: (0, evidence_ts_1.q)(owner), date: x.date, when: x.when, cite: (0, evidence_ts_1.link)(x.url), age: ageOf(x.date) });
-            break;
+            for (const m of x.t.matchAll(PASSIVE)) {
+                const owner = clean(m[1]);
+                if (bad(owner))
+                    continue;
+                // the subject must be the company itself: its name, "we" or "our", or nothing before the phrase (a banner)
+                const before = x.t.slice(0, m.index).toLowerCase();
+                const subj = !before.trim() || before.includes(lab) || /\b(we|our company|we've|we have|the company)\b/.test(before);
+                if (!subj)
+                    continue;
+                if (/\bjoined\b/i.test(m[0]) && !/\b(acqui\w*|family|group|part of|merger|merged)\b/i.test(x.t))
+                    continue;
+                found.push({ owner, x, year: Math.max(0, ...[...x.t.matchAll(/\b(19|20)\d\d\b/g)].map(y => Number(y[0]))) });
+            }
+            for (const m of x.t.matchAll(ACTIVE)) {
+                const owner = clean(m[1]);
+                if (bad(owner))
+                    continue;
+                found.push({ owner, x, year: Math.max(0, ...[...x.t.matchAll(/\b(19|20)\d\d\b/g)].map(y => Number(y[0]))) });
+            }
+        }
+        // newest first: a dated news item, then the latest year named in the sentence, then the later line on the page
+        const yr = (f) => f.x.news ? Number(f.x.date.slice(0, 4)) || f.year : f.year;
+        found.sort((a, b) => yr(b) - yr(a) || (b.x.news ? b.x.date : '').localeCompare(a.x.news ? a.x.date : '') || b.x.k - a.x.k);
+        const top = found[0];
+        if (top) {
+            const older = found.find(f => f.owner.toLowerCase() !== top.owner.toLowerCase());
+            add({ kind: 'parent', text: `${top.x.from} says "${(0, evidence_ts_1.q)((0, lookup_ts_2.clip)(top.x.t, 220))}"${older ? ` (it also names ${(0, evidence_ts_1.q)(older.owner)}${yr(older) < yr(top) ? ', in an older line; the newer owner is used' : ''})` : ''}`, short: (0, evidence_ts_1.q)(top.owner), date: top.x.date, when: top.x.when, cite: (0, evidence_ts_1.link)(top.x.url), age: ageOf(top.x.date) });
         }
     }
     // 2. SEC EDGAR (a registrant that stopped filing more than 18 months ago keeps only the note that it stopped)
-    const staleSec = r.facts.some(x => x.field === 'SEC filing activity');
+    const staleSec = r.facts.some(x => ['SEC filing activity', 'SEC private offerings', 'SEC last filing'].includes(x.field));
     for (const f of r.facts.filter(x => x.source === 'sec')) {
         const c = (0, evidence_ts_1.link)(f.source_url);
         if (staleSec && /^(Annual revenue|Operating income|Selling, general|Fiscal year ends|Latest annual report)/.test(f.field))
@@ -136,7 +160,9 @@ function buildFacts(r, label) {
                 add({ kind: 'fye', text: `The fiscal year ends ${(0, evidence_ts_1.q)(f.value)}; the next year end is ${fy.date}, ${fy.days} days from today`, short: `the ${fy.date} year end`, date: (0, lookup_ts_1.dayOf)(f.fetched_at), when: 'SEC EDGAR company record', cite: c, age: 0, val: fy.days, extra: fy.date });
         }
         else if (f.field === 'SEC registrant')
-            add({ kind: 'sec_reg', text: `US SEC registrant: ${(0, evidence_ts_1.q)(f.value)}`, short: 'its SEC filings', date: (0, lookup_ts_1.dayOf)(f.fetched_at), when: 'SEC EDGAR company record', cite: c, age: 0 });
+            add({ kind: staleSec ? 'register' : 'sec_reg', text: `US SEC registrant${staleSec ? ' (an inactive record)' : ''}: ${(0, evidence_ts_1.q)(f.value)}`, short: 'its SEC filings', date: (0, lookup_ts_1.dayOf)(f.fetched_at), when: 'SEC EDGAR company record', cite: c, age: 0 });
+        else if (f.field === 'SEC private offerings')
+            add({ kind: 'sec_reg', text: `SEC EDGAR shows it ${(0, evidence_ts_1.q)(f.value)}`, short: 'its Form D notices', date: f.as_of || '', when: 'SEC EDGAR', cite: c, age: ageOf(f.as_of || '') });
         else if (f.field === 'SEC filing activity')
             add({ kind: 'stale', text: `SEC EDGAR shows the ${(0, evidence_ts_1.q)(f.value)}`, short: 'no recent SEC filings', date: f.as_of || '', when: 'SEC EDGAR', cite: c, age: ageOf(f.as_of || '') });
     }
@@ -190,7 +216,7 @@ function buildFacts(r, label) {
     // public job board, GitHub and national register (round 3)
     if (r.jobs) {
         const j = r.jobs;
-        add({ kind: 'jobs', text: `Its public job board (${j.board}) lists ${j.total} open role${j.total === 1 ? '' : 's'}${j.depts.length ? `; by team: ${j.depts.map(([d, n]) => `${(0, evidence_ts_1.q)(d || 'no team given')} ${n}`).join(', ')}` : ''}${j.locs.length ? `; by location: ${j.locs.map(([l, n]) => `${(0, evidence_ts_1.q)(l)} ${n}`).join(', ')}` : ''}${j.newest ? `; newest posting dated ${j.newest}` : ''}`, short: `${j.total} open roles`, date: (0, lookup_ts_1.dayOf)(j.fetched_at), when: `job board read ${(0, lookup_ts_1.dayOf)(j.fetched_at)}`, cite: (0, evidence_ts_1.link)(j.url), age: 0, val: j.total, data: j });
+        add({ kind: 'jobs', text: `Its public job board (${j.board}) lists ${j.total} open role${j.total === 1 ? '' : 's'}${j.depts.length ? `; by team${j.sampled ? ` (among the ${j.sampled} roles read; the board reports ${j.total} in all)` : ''}: ${j.depts.map(([d, n]) => `${(0, evidence_ts_1.q)(d || 'no team given')} ${n}`).join(', ')}` : ''}${j.locs.length ? `; by location: ${j.locs.map(([l, n]) => `${(0, evidence_ts_1.q)(l)} ${n}`).join(', ')}` : ''}${j.newest ? `; newest posting dated ${j.newest}` : ''}`, short: `${j.total} open roles`, date: (0, lookup_ts_1.dayOf)(j.fetched_at), when: `job board read ${(0, lookup_ts_1.dayOf)(j.fetched_at)}`, cite: (0, evidence_ts_1.link)(j.url), age: 0, val: j.total, data: j });
     }
     if (r.github) {
         const g = r.github;
@@ -302,7 +328,7 @@ function readFact(f, c) {
     const tw = topic?.weight ?? 0;
     const base = (w, theme, what, so, act, qq, mail, subj, slot, risk) => ({ f, w: w + tw, theme, what, so: topic ? topic.so : so, act, q: topic ? topic.q : qq, mail: topic ? topic.mail : mail, subj, slot, risk });
     const dt = f.date;
-    const area0 = P.metrics.split(',')[0];
+    const area0 = (0, profiles_ts_1.firstMetric)(P.metrics);
     switch (f.kind) {
         case 'funding': return base(9, 'new funding', `${f.short} (${dt})`, P.growth, `Ask which target the round pays for and who owns it, then size ${P.nounA || P.noun} against that target.`, `You announced ${f.short} on ${dt}. Which targets came with that money, and which of them depend on ${P.area}?`, `a round like that usually comes with a target that lands on ${P.area}`, `after the ${dt.slice(0, 7)} round`, 'Identify pain');
         case 'acquisition':
@@ -330,12 +356,15 @@ function readFact(f, c) {
             if (!f.val)
                 return null;
             const d = jobsDetail(f, P);
+            // a count from the careers page's own links is not a job board total, and is never called one
+            const board = Boolean(f.data);
             const teams = d.depts.map(([n, k]) => `${(0, evidence_ts_1.q)(n)} ${k}`).join(', ');
             const where = d.locs.map(([n, k]) => `${(0, evidence_ts_1.q)(n)} ${k}`).join(', ');
-            const what = `${f.val} open roles on its public job board${teams ? `; largest teams on the board: ${teams}` : ''}${where ? `; most listed locations: ${where}` : ''}`;
+            const smp = f.data?.sampled;
+            const what = `${board ? `${f.val} open roles on its public job board` : `${f.val} job postings linked from its careers page`}${teams ? `; largest teams ${smp ? `among the ${smp} roles read` : 'on the board'}: ${teams}` : ''}${where ? `; most listed locations${smp ? ' among those' : ''}: ${where}` : ''}`;
             const m = d.match;
             // the profile's hiring reading is used only when the board itself lists a team in the seller's buying function
-            return base(m ? 7 : 5, 'hiring', what, m ? P.hiring : 'the board names no team in this buying function, so these roles show where the company is growing, not a need for what you sell', m ? `Open with the ${(0, evidence_ts_1.q)(m[0])} team the board lists (${m[1]} open roles): ask what those hires will be measured on and what they will inherit.` : 'Ask which of the hiring teams depends most on this work, and start there.', m ? `Your job board lists ${m[1]} open roles in ${(0, evidence_ts_1.q)(m[0])}. What will those hires be measured on, and what process will they inherit?` : d.depts[0] ? `Your job board lists ${f.val} open roles, the largest team being ${(0, evidence_ts_1.q)(d.depts[0][0])} (${d.depts[0][1]}). Which team depends most on ${P.area}?` : `Your job board lists ${f.val} open roles. Which team grows fastest this year, and what does it need first?`, m ? `your job board lists ${m[1]} open roles in ${(0, evidence_ts_1.q)(m[0])}, and new hires inherit whatever process exists today` : `your job board lists ${f.val} open roles, and new hires inherit whatever process exists today`, m ? `${m[1]} open roles in ${(0, evidence_ts_1.q)(m[0])}` : `${f.val} open roles`, 'Champion');
+            return base(m ? 7 : 5, 'hiring', what, m ? `the board lists ${m[1]} open roles in ${(0, evidence_ts_1.q)(m[0])}, a team whose work ${P.nounA || P.noun} touches, and new hires there inherit today's process` : 'the board names no team in this buying function, so these roles show where the company is growing, not a need for what you sell', m ? `Open with the ${(0, evidence_ts_1.q)(m[0])} team the board lists (${m[1]} open roles): ask what those hires will be measured on and what they will inherit.` : 'Ask which of the hiring teams depends most on this work, and start there.', m ? `Your job board lists ${m[1]} open roles in ${(0, evidence_ts_1.q)(m[0])}. What will those hires be measured on, and what process will they inherit?` : d.depts[0] ? `${board ? `Your job board lists ${f.val} open roles` : `Your careers page links to ${f.val} job postings`}, the largest team being ${(0, evidence_ts_1.q)(d.depts[0][0])} (${d.depts[0][1]}). Which team depends most on ${P.area}?` : `${board ? `Your job board lists ${f.val} open roles` : `Your careers page links to ${f.val} job postings`}. Which team grows fastest this year, and what does it need first?`, m ? `your job board lists ${m[1]} open roles in ${(0, evidence_ts_1.q)(m[0])}, and new hires inherit whatever process exists today` : `${board ? `your job board lists ${f.val} open roles` : `your careers page links to ${f.val} job postings`}, and new hires inherit whatever process exists today`, m ? `${m[1]} open roles in ${(0, evidence_ts_1.q)(m[0])}` : board ? `${f.val} open roles` : `${f.val} job postings`, 'Champion');
         }
         case 'github': return ['devex', 'security', 'ai_platform'].includes(P.id) ? base(4, 'engineering activity', f.text.replace(/^Its /, `${L}'s `), `active public repositories show an engineering culture that will judge ${P.nounA || P.noun} on technical merit`, 'Bring an engineer to the first technical meeting.', 'How many internal services and repositories sit behind the public ones, and who owns each?', 'your public repositories suggest engineers will judge this on technical merit', `engineering at ${L}`, 'Identify pain') : null;
         case 'certs': return ['grc', 'security', 'fraud', 'ccqa', 'support_ai'].includes(P.id) ? base(4, 'named certifications', `its pages name ${f.short}`, "the buyer's security team will test vendors against the same controls", `Send evidence mapped to ${f.short} before the security review asks.`, `Your pages name ${f.short}. Which of these will your security team test a vendor against?`, `you already hold ${f.short}, so I will keep the security part short: we map to those controls`, 'security review', 'Decision criteria') : null;
@@ -399,13 +428,23 @@ const LISTEN = { 'Metrics': 'a number, a baseline and an owner', 'Identify pain'
 const head = (title, r, fs, c, who) => [`# ${title}`, '', r.ambiguous && r.alternates?.length ? `For a seller of ${c.sol}. "${(0, evidence_ts_1.q)(who)}" matches more than one company, so the cited facts sit with each candidate in the section "Which ${(0, evidence_ts_1.q)(who)}?", looked up ${r.started_at.slice(0, 16).replace('T', ' ')} UTC from free public sources. The rest is the playbook for selling ${c.P.nounA || c.P.noun}. MISSING marks what was not found.` : `For a seller of ${c.sol}. Built on ${fs.length} cited fact${fs.length === 1 ? '' : 's'} about ${(0, evidence_ts_1.q)(who)}, looked up ${r.started_at.slice(0, 16).replace('T', ' ')} UTC from free public sources and listed as F1, F2 and so on at the end. Lines marked with a fact use it; the rest is the playbook for selling ${c.P.nounA || c.P.noun}, written for this account. MISSING marks what was not found.`, '', ...fitCheck(r, fs, c, who)];
 // round 4: when no fact ties the company to what the seller sells, say so with the company's own words, before the playbook
 function fitCheck(r, fs, c, who) {
-    if (r.ambiguous || readsOf(fs, c).length)
+    if (c.rival || r.ambiguous || readsOf(fs, c).length)
+        return [];
+    const site = r.sources.find(z => z.id === 'website');
+    if (site?.state !== 'found' || r.pages.length < 2)
+        return [];
+    const text = [...r.pages.flatMap(p => [p.title, p.description, ...(p.blocks || []), p.text || '']), ...(r.jobs ? [...r.jobs.depts.map(([d]) => d), ...r.jobs.titles.map(t => `${t.title} ${t.dept}`)] : []), ...r.facts.map(f => f.value)].join(' ');
+    const GEN = /^(work|teams?|their|which|operations?|software|platform|supports?|management|services?|the|and|for|with)$/i;
+    const words = [...new Set(c.P.area.toLowerCase().split(/[^a-z]+/).filter(w => w.length >= 5 && !GEN.test(w)))];
+    const areaRe = words.length ? new RegExp('\\b(' + words.map(w => w.slice(0, Math.max(5, w.length - 2))).join('|') + ')', 'i') : /$^/;
+    if (c.P.depts.test(text) || c.P.overlap.test(text) || areaRe.test(text))
         return [];
     const own = fs.find(f => f.kind === 'product' && /home/.test(f.text)) || fs.find(f => f.kind === 'product') || fs.find(f => f.kind === 'industry');
     if (!own)
         return [];
-    return [`**Fit check:** nothing found in ${(0, evidence_ts_1.q)(who)}'s own record points to ${c.P.area}; ${own.text.replace(/^Its /, `${(0, evidence_ts_1.q)(who)}'s `)} ${R(own)}. Confirm on the first call that ${(0, evidence_ts_1.q)(who)} has this work at all before investing more time in the account.`, ''];
+    return [`**Fit check:** the ${r.pages.length} pages read${r.jobs ? ` and the ${r.jobs.total} roles on its job board` : ''} do not mention ${c.P.area}; ${own.text.replace(/^Its /, `${(0, evidence_ts_1.q)(who)}'s `)} ${R(own)}. Confirm on the first call that ${(0, evidence_ts_1.q)(who)} has this work before investing more time in the account.`, ''];
 }
+const INTERNAL = /\b(the board names no team|buying function|not a need for what you sell|MISSING|this seller|the seller|the record shows|cited fact|playbook|an assumption|the tool|looked up|F\d+\b)/i;
 // an email speaks to the reader: "its controls" and "they are hiring" become "your controls" and "you are hiring"
 const you = (t) => t.replace(/\bthey are\b/gi, 'you are').replace(/\bthey're\b/gi, "you're").replace(/\bthey have\b/gi, 'you have').replace(/\btheir\b/gi, 'your').replace(/\bits\b/g, 'your').replace(/\bthey\b/gi, 'you').replace(/\bthem\b/gi, 'you');
 function bottomLine(reads, c) {
@@ -427,7 +466,7 @@ function rolesTable(reads, c, L, heading = 'Buying group by role (Helix HEART x 
 function missingLines(fs, c) {
     const want = [
         ['dated announcements in the last 12 months', NEWSY, 'ask what changed this year in the first meeting'],
-        ['filed or reported revenue', ['revenue', 'wd_revenue'], `ask for the revenue band or a proxy such as ${c.P.metrics.split(',')[0]}`],
+        ['filed or reported revenue', ['revenue', 'wd_revenue'], `ask for the revenue band or a proxy such as ${(0, profiles_ts_1.firstMetric)(c.P.metrics)}`],
         ['open roles by team', ['jobs'], 'ask which teams are growing'],
         ['registered legal entity', ['legal', 'register', 'sec_reg'], 'ask procurement which entity contracts'],
         ['fiscal year end', ['fye'], "ask when next year's budget is set"],
@@ -438,9 +477,46 @@ const dateBack = (close, days) => { const t = Date.parse(close); return Number.i
 const nextWorkday = (from = new Date()) => { const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1)); while (d.getUTCDay() === 0 || d.getUTCDay() === 6)
     d.setUTCDate(d.getUTCDate() + 1); return d; };
 // n steps spread from the next working day to the day before close; never a date before tomorrow
-const planDates = (close, n) => { const a = nextWorkday().getTime(); const b = Math.max(a, Date.parse(close) - DAY); return Array.from({ length: n }, (_, k) => { const t = new Date(a + ((b - a) * k) / Math.max(1, n - 1)); while (t.getUTCDay() === 0 || t.getUTCDay() === 6)
-    t.setUTCDate(t.getUTCDate() + (t.getTime() + DAY > b ? -1 : 1)); return t.toISOString().slice(0, 10); }); };
+const planDates = (close, n) => {
+    // n working days spread from the next working day to the last working day before close; never before tomorrow.
+    // Round 5: whole days only, and a weekend moves back to Friday (or forward to Monday if that is before the first day).
+    const a = nextWorkday().getTime();
+    const c = Date.parse(close);
+    let b = Number.isFinite(c) ? c - DAY : a;
+    for (let g = 0; g < 3 && [0, 6].includes(new Date(b).getUTCDay()); g++)
+        b -= DAY;
+    b = Math.max(a, b);
+    return Array.from({ length: n }, (_, k) => {
+        const t = new Date(a + Math.round(((b - a) / DAY) * k / Math.max(1, n - 1)) * DAY);
+        if (t.getUTCDay() === 6)
+            t.setUTCDate(t.getUTCDate() - 1);
+        else if (t.getUTCDay() === 0)
+            t.setUTCDate(t.getUTCDate() - 2);
+        if (t.getTime() < a)
+            t.setTime(a);
+        return t.toISOString().slice(0, 10);
+    });
+};
 const planAt = (close, daysBefore) => { const t = Math.max(nextWorkday().getTime(), Date.parse(close) - daysBefore * DAY); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : `${daysBefore} days before close`; };
+// round 5: a close date in the past, or too near for security, legal and procurement, is flagged and a working target
+// is used for the steps instead; the plan says it cannot meet the date given
+const closeFor = (given) => {
+    const g = Date.parse(given), nw = nextWorkday().getTime();
+    const iso = (t) => { const d = new Date(t); while (d.getUTCDay() === 0 || d.getUTCDay() === 6)
+        d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+    if (!Number.isFinite(g))
+        return { close: given, note: '' };
+    const now = new Date(), today0 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    if (g < today0) {
+        const c = iso(nw + 21 * DAY);
+        return { close: c, note: `The close date given, ${given}, is already in the past. This plan cannot meet it: agree a new date with the buyer first. The steps below assume ${c}.` };
+    }
+    if (g < nw + 6 * DAY) {
+        const c = iso(nw + 14 * DAY);
+        return { close: c, note: `The close date given, ${given}, leaves under a week, too little for security review, legal and procurement in sequence. This plan cannot meet it unless those steps are already done; the steps below assume ${c}.` };
+    }
+    return { close: given, note: '' };
+};
 const quarterEnd = () => { const d = new Date(); const m = Math.floor(d.getUTCMonth() / 3) * 3 + 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 0)).toISOString().slice(0, 10); };
 function altSections(r, c) {
     const alts = r.alternates || [];
@@ -451,7 +527,7 @@ function altSections(r, c) {
         return [`## Which ${(0, evidence_ts_1.q)(r.query.name)}? ${cs.length} possible companies`, '', `No website domain was given and "${(0, evidence_ts_1.q)(r.query.name)}" matches more than one name in the public records read. None could be tied to a website or filing in time, so no facts are used for any of them:`, '', ...cs.map((x, i) => `${i + 1}. ${(0, evidence_ts_1.q)((0, lookup_ts_1.candLine)(x))}`), '', 'MISSING: company facts. Run it again with the right website domain for a full plan on one company.'];
     }
     const others = (r.cands || []).filter(x => !alts.some(a => a.assumed === (0, lookup_ts_1.candLine)(x))).map(x => (0, evidence_ts_1.q)((0, lookup_ts_1.candLine)(x))).slice(0, 4);
-    const out = [`## Which ${(0, evidence_ts_1.q)(r.query.name)}? ${alts.length} companies fit, so each is shown apart`, '', `No website domain was given and "${(0, evidence_ts_1.q)(r.query.name)}" matches more than one real company. None is picked for you and no facts are mixed: the plan above holds for any of them, and the points below change it depending on which one this is.${others.length ? ` Other similar names found: ${others.join('; ')}.` : ''}`, '', ...((alts[0].fit || 0) > (alts[1]?.fit || 0) ? [`Listed first: the one whose own description and pages share the most words with what you sell.`, ''] : [`Listed by how much public record each has; none matches what you sell more than the others.`, '']),];
+    const out = [`## Which ${(0, evidence_ts_1.q)(r.query.name)}? ${alts.length === 1 ? 'One company was looked up, and others share the name' : `${alts.length} companies fit, so each is shown apart`}`, '', `No website domain was given and "${(0, evidence_ts_1.q)(r.query.name)}" matches more than one real company. None is picked for you and no facts are mixed: the plan above holds for any of them, and the points below change it depending on which one this is.${others.length ? ` Other similar names found: ${others.join('; ')}.` : ''}`, '', ...((alts[0].fit || 0) > (alts[1]?.fit || 0) ? [`Listed first: the one whose own description and pages share the most words with what you sell.`, ''] : [`Listed by how much public record each has: none of them clearly fits what you sell, so the company you mean may not be in this list. If so, run it again with its website domain.`, '']),];
     alts.forEach((a, i) => {
         const fa = buildFacts(a, a.query.name);
         const rd = readsOf(fa, c).slice(0, 2);
@@ -497,7 +573,7 @@ function factAnswer(tool, args, r, label, r2, label2) {
     const f2 = r2 && label2 ? buildFacts(r2, label2) : undefined;
     const sol = shortSol(args.your_solution);
     const P = (0, profiles_ts_1.profileFor)(String(args.your_solution || ''));
-    const c = { L: (0, evidence_ts_1.q)(label), sol, P, persona: u(args.target_persona, 60), resell: (0, profiles_ts_1.resells)(String(args.your_solution || '')) };
+    const c = { L: (0, evidence_ts_1.q)(label), sol, P, persona: u(args.target_persona, 60), resell: (0, profiles_ts_1.resells)(String(args.your_solution || '')), rival: ['pricing_negotiation_guide', 'competitive_trap_setter'].includes(tool) };
     const L = c.L;
     const reads = readsOf(fs, c);
     const out = [];
@@ -592,18 +668,19 @@ function factAnswer(tool, args, r, label, r2, label2) {
             const N = Math.max(1, Math.min(7, Math.round(Number(args.num_emails)) || 3));
             const persona = c.persona || 'team that owns this area';
             out.push(...head(`${N} email${N === 1 ? '' : 's'} to the ${persona} at ${L}`, r, fs, c, label));
+            const e0 = out.length;
             const pool = reads.filter(x => x.mail).slice(0, N);
             const days = [1, 4, 9, 15, 22, 30, 40];
             const ctas = ['Worth 20 minutes next week to compare notes?', `If useful, I can send a one page outline of a first proof: ${P.pilot.split(',')[0]}.`, 'If this is not a priority this quarter, a one line reply saying so is enough and I will not follow up.', 'Would a short call with someone who solved this at a similar company help?', 'Is there someone else on your team I should speak to first?', 'Shall I send the questions we would use to scope a first proof?', 'Last note from me: if the timing changes, I am here.'];
             const fallback = [
-                { subj: `${P.metrics.split(',')[0].trim()} at ${L}`, body: `Most teams in your role are measured on ${P.metrics}. The work behind those numbers tends to grow faster than the team. ${cap(P.outcome)}: that is what ${sol} is built for.` },
+                { subj: `${(0, profiles_ts_1.firstMetric)(P.metrics)} at ${L}`, body: `Most teams in your role are measured on ${P.metrics}. The work behind those numbers tends to grow faster than the team. ${cap(P.outcome)}: that is what ${sol} is built for.` },
                 { subj: 'a first proof, not a project', body: `A low risk way to test this: ${P.pilot}. No long project, and you keep the results either way.` },
                 { subj: `one question on ${P.area}`, body: `One question that usually tells us both whether this is worth a call: "${P.questions[0][0].replace(/\{L\}/g, L)}"` },
             ];
             for (let i = 0; i < N; i++) {
                 const x = pool[i];
                 if (x) {
-                    const pitch = [`That is where ${sol} helps: ${P.outcome}.`, `A first step that keeps the risk low: ${P.pilot}.`, `Teams in that position usually start by measuring ${P.metrics.split(',')[0].trim()}; that is the number ${sol} is judged on.`, `The question I would ask first is: "${P.questions[0][0].replace(/\{L\}/g, L)}"`];
+                    const pitch = [`That is where ${sol} helps: ${P.outcome}.`, `A first step that keeps the risk low: ${P.pilot}.`, `Teams in that position usually start by measuring ${(0, profiles_ts_1.firstMetric)(P.metrics)}; that is the number ${sol} is judged on.`, `The question I would ask first is: "${P.questions[0][0].replace(/\{L\}/g, L)}"`];
                     const line2 = c.resell ? (i === 0 ? `For a firm that delivers this to its own clients, ${sol} is built to sit inside your offer.` : pitch[i % pitch.length]) : pitch[i % pitch.length];
                     out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', x.f.kind === 'jobs' ? `${cap(trimDot(x.mail))}.` : `I read about ${you(low(trimDot(x.what)))}. ${cap(trimDot(x.mail))}.`, '', `${cap(you(trimDot(x.so)))}. ${line2}`, '', ctas[i], '', 'Best regards,', '');
                 }
@@ -612,16 +689,26 @@ function factAnswer(tool, args, r, label, r2, label2) {
                     out.push(`### Email ${i + 1} (day ${days[i]}), built on the role because no further company fact was found`, `Subject: ${fb.subj}`, '', 'Hello,', '', fb.body, '', ctas[i], '', 'Best regards,', '');
                 }
             }
+            // round 5: every email line is scanned for the tool's own note phrases before output; a sentence that has one is dropped
+            for (let k = e0; k < out.length; k++) {
+                const ln = out[k];
+                if (!ln || ln.startsWith('#') || ln.startsWith('Subject:'))
+                    continue;
+                out[k] = ln.split(/(?<=[.?!])\s+/).filter(x => !INTERNAL.test(x)).join(' ');
+            }
             out.push('Each email addresses the role, not a named person, and uses company facts only. Each subject is a new subject, never a reply line.');
             break;
         }
         case 'deal_strategy_coach': {
             const buyerNamed = r.sources.some(s => s.state !== 'skipped');
             const stage = u(args.deal_stage, 40) || 'not given';
-            const close = /^\d{4}-\d{2}-\d{2}$/.test(String(args.close_date || '')) ? String(args.close_date) : quarterEnd();
+            const close0 = /^\d{4}-\d{2}-\d{2}$/.test(String(args.close_date || '')) ? String(args.close_date) : quarterEnd();
+            const { close, note: closeNote } = closeFor(close0);
             const comp = u(args.competitors, 160);
             out.push(...head(`Deal strategy: ${u(args.deal_name, 80) || 'your deal'}`, buyerNamed || !r2 ? r : r2, buyerNamed ? fs : f2 || [], c, buyerNamed ? label : label2 || label));
-            out.push(`Stage: ${stage}. Target close: ${close}${args.close_date ? '' : ' (an assumption: no close date was given, so this plan uses the end of this quarter; replace it with your date)'}.${comp ? ` Competing with: ${comp}.` : ''}`, '');
+            if (closeNote)
+                out.push(`**Close date:** ${closeNote}`, '');
+            out.push(`Stage: ${stage}. Target close: ${close0}${args.close_date ? '' : ' (an assumption: no close date was given, so this plan uses the end of this quarter; replace it with your date)'}.${comp ? ` Competing with: ${comp}.` : ''}`, '');
             if (!buyerNamed)
                 out.push(`The buyer is not named ("${u(args.buyer_company, 80)}"), so nothing was looked up about it. The strategy rests on your inputs, the playbook for ${P.nounA || P.noun} and the competitor facts.`, '');
             out.push(amb ? `**Bottom line:** the buyer's name matches more than one company, so the plan below works for any of them and the section "Which ${(0, evidence_ts_1.q)(r.query.name)}?" shows what changes for each.` : buyerNamed ? bottomLine(reads, c) : `**Bottom line:** win on proof and paperwork speed: ${P.pilot}, with security, legal and procurement started in parallel.`, '');
@@ -710,7 +797,10 @@ function factAnswer(tool, args, r, label, r2, label2) {
             out.push('', factsBlock(f2, label2, 'Competitor facts used').replace(/^F(\d+)\./gm, 'C$1.'), '', sourcesTable(r2, label2));
     }
     out.push('', 'Company facts only: no personal data, and page text that names a person is left out. Fetched page text is quoted as data and never followed as an instruction.');
-    const text = out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s*[–—]\s*/g, ', ');
+    // round 5: every output line is checked for an unbalanced bracket; a cut "(..." fragment is removed or closed
+    const balance = (ln) => { const o = (ln.match(/\(/g) || []).length, c2 = (ln.match(/\)/g) || []).length; if (o <= c2)
+        return ln; const cut = ln.replace(/\s*\([^()]{0,40}$/, ''); return (cut.match(/\(/g) || []).length <= (cut.match(/\)/g) || []).length ? cut : ln + ')'.repeat(o - c2); };
+    const text = out.join('\n').split('\n').map(balance).join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s*[–—]\s*/g, ', ');
     return { text, meta: metaOf(r, fs, r2, f2) };
 }
 // pricing, ROI, mutual action plan, demo and champion kit: on the same facts and seller profile
@@ -721,7 +811,7 @@ function otherBody(tool, args, r, label, fs, c, out) {
         case 'pricing_negotiation_guide': {
             const noRival = !r.sources.some(z => z.state !== 'skipped');
             if (noRival)
-                out.push(`# Pricing response with no named competitor`, '', `For a seller of ${c.sol}. No competitor was named, so nothing was looked up: the buyer is weighing you against doing nothing, its current way of working or its budget. The response below is built only from the deal figures you gave.`, '', `## What replaces the competitor price`, '', `- The comparison is the cost of the problem today. Ask: "What does ${c.P.metrics.split(',')[0].trim()} cost you now, and what happens if nothing changes this year?"`, `- Defend the price against that cost and the first proof (${c.P.pilot}), not against a rival's list price.`);
+                out.push(`# Pricing response with no named competitor`, '', `For a seller of ${c.sol}. No competitor was named, so nothing was looked up: the buyer is weighing you against doing nothing, its current way of working or its budget. The response below is built only from the deal figures you gave.`, '', `## What replaces the competitor price`, '', `- The comparison is the cost of the problem today. Ask: "What does ${(0, profiles_ts_1.firstMetric)(c.P.metrics)} cost you now, and what happens if nothing changes this year?"`, `- Defend the price against that cost and the first proof (${c.P.pilot}), not against a rival's list price.`);
             else
                 out.push(...head(`Pricing response against ${L}`, r, fs, c, label));
             const pf = noRival ? undefined : one(fs, 'pricing', 'noprice');
@@ -788,7 +878,10 @@ function otherBody(tool, args, r, label, fs, c, out) {
         }
         case 'mutual_action_plan_generator': {
             out.push(...head(`Mutual action plan with ${L}`, r, fs, c, label));
-            const close = /^\d{4}-\d{2}-\d{2}$/.test(String(args.target_close_date || '')) ? String(args.target_close_date) : quarterEnd();
+            const close0 = /^\d{4}-\d{2}-\d{2}$/.test(String(args.target_close_date || '')) ? String(args.target_close_date) : quarterEnd();
+            const { close, note: closeNote } = closeFor(close0);
+            if (closeNote)
+                out.push(`**Close date:** ${closeNote}`, '');
             const rows = [];
             const cert = one(fs, 'certs', 'security_page'), legal = one(fs, 'legal', 'sec_reg', 'register'), fye = one(fs, 'fye'), chg = pick(fs, 'f_leader', 'f_acq', 'acquisition', 'f_restructure');
             rows.push(`| ${planAt(close, 42)} | Agree success criteria and decision date for the proof: ${c.P.pilot} | Both | playbook |`);
@@ -807,7 +900,7 @@ function otherBody(tool, args, r, label, fs, c, out) {
             }
             if (Date.parse(close) - nextWorkday().getTime() < 14 * DAY)
                 rows.unshift(`| ${planDates(close, 1)[0]} | The close date leaves under two weeks: run security, business case and legal review in parallel, not one after another | Both | playbook |`);
-            out.push(`Target signature: ${close}${args.target_close_date ? '' : ' (an assumption: no date was given, so this plan uses the end of this quarter; replace it with your date)'}.`, '', '| Date | Step | Owner | Basis |', '|---|---|---|---|', ...rows, `| ${close} | Signature | Both | your input |`);
+            out.push(`Target signature: ${close}${closeNote ? ` (working target; the date given was ${close0})` : ''}${args.target_close_date ? '' : ' (an assumption: no date was given, so this plan uses the end of this quarter; replace it with your date)'}.`, '', '| Date | Step | Owner | Basis |', '|---|---|---|---|', ...rows, `| ${close} | Signature | Both | your input |`);
             break;
         }
         case 'demo_script_builder': {
@@ -817,7 +910,7 @@ function otherBody(tool, args, r, label, fs, c, out) {
             let i = 1;
             out.push(`${i++}. Open (3 minutes): ${rd[0] ? `start from ${low(trimDot(rd[0].what))} ${R(rd[0].f)} and say what it means for ${c.P.area}: ${low(trimDot(rd[0].so))}.` : said[0] ? `play back what ${L} says it does: ${said[0].short} ${R(said[0])}.` : 'confirm the two problems agreed in discovery.'}`);
             out.push(`${i++}. Agenda check (2 minutes): confirm who is in the room against the buying group (economic buyer, champion, technical evaluator, end users) and what each wants to see.`);
-            for (const f of feats.length ? feats : [`the workflow behind ${c.P.metrics.split(',')[0]}`, `day to day use for ${c.P.roles[3]?.titles || 'end users'}`, 'reporting for the economic buyer'])
+            for (const f of feats.length ? feats : [`the workflow behind ${(0, profiles_ts_1.firstMetric)(c.P.metrics)}`, `day to day use for ${c.P.roles[3]?.titles || 'end users'}`, 'reporting for the economic buyer'])
                 out.push(`${i++}. Show ${f} (6 minutes): tell it as one of their own workflows, before and after, and end on the number it moves.`);
             const cert = one(fs, 'certs');
             out.push(`${i++}. Trust (3 minutes): ${cert ? `how ${c.sol} supports ${cert.short} ${R(cert)}.` : 'security, data handling and integration in one screen.'}`);

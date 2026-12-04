@@ -142,6 +142,8 @@ export interface JobsRead {
     slug: string;
     url: string;
     total: number;
+    sampled?: number;
+    tied?: boolean;
     depts: [string, number][];
     locs: [string, number][];
     titles: JobRow[];

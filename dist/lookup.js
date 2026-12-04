@@ -131,6 +131,17 @@ async function publicHost(host) {
     return hostFlight.get(h);
 }
 async function getText(url, opts) {
+    // round 5: a 202 or 429 answer is retried once after a short wait, then reported as it is
+    const first = await getTextOnce(url, opts);
+    if ((first.status === 202 || first.status === 429) && opts.deadline.left() > 1800) {
+        const ra = Number(first.headers.get('retry-after'));
+        await new Promise(ok => setTimeout(ok, Number.isFinite(ra) && ra > 0 && ra <= 2 ? ra * 1000 : 700));
+        const second = await getTextOnce(url, opts).catch(() => first);
+        return second.status === 202 || second.status === 429 ? { ...second, headers: second.headers, retried: true } : second;
+    }
+    return first;
+}
+async function getTextOnce(url, opts) {
     const ms = Math.min(opts.ms ?? PER_SOURCE_MS, opts.deadline.left());
     if (ms < 300)
         throw new Error('time budget used up');
@@ -217,7 +228,7 @@ function safeChar(n) { if (!Number.isFinite(n) || n < 32 || n > 0x10ffff)
     return ' '; if (n === 0x2013 || n === 0x2014)
     return ', '; return String.fromCodePoint(n); }
 function cleanText(s) {
-    return decode(s.replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/[\u2013\u2014]/g, ', ').replace(/\s+/g, ' ').trim();
+    return decode(s.replace(/<[^>]*>/g, ' ')).replace(/[\u0000-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, ' ').replace(/[\u2013\u2014]/g, ', ').replace(/<\/?[a-z][a-z0-9]*\s*\/?>?|\/(?:h[1-6]|p|div|span|a|li|ul|strong|em|b|i)>/gi, ' ').replace(/\s+/g, ' ').trim();
 }
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 const PHONE = /(?:\+?\d[\d\s().-]{8,}\d)/;
@@ -358,7 +369,7 @@ function normCert(c) {
     return u;
 }
 // Round 4: an archive, shortener, social network or directory is never read as a company's own website
-const THIRD_PARTY = /(^|\.)(archive\.org|archive\.ph|archive\.today|archive\.is|bit\.ly|t\.co|tinyurl\.com|goo\.gl|ow\.ly|linktr\.ee|facebook\.com|fb\.com|linkedin\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com|medium\.com|substack\.com|crunchbase\.com|wikipedia\.org|wikidata\.org|github\.com|gitlab\.com|google\.com|notion\.site|wixsite\.com|blogspot\.com|wordpress\.com|angel\.co|wellfound\.com|apple\.com|bloomberg\.com|zoominfo\.com|glassdoor\.com|indeed\.com)$/;
+const THIRD_PARTY = /(^|\.)(archive\.org|archive\.ph|archive\.today|archive\.is|bit\.ly|t\.co|tinyurl\.com|goo\.gl|ow\.ly|linktr\.ee|facebook\.com|fb\.com|linkedin\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com|medium\.com|substack\.com|crunchbase\.com|wikipedia\.org|wikidata\.org|github\.com|gitlab\.com|google\.com|notion\.site|wixsite\.com|blogspot\.com|wordpress\.com|angel\.co|wellfound\.com|apple\.com|bloomberg\.com|zoominfo\.com|glassdoor\.com|indeed\.com|github\.io|gitbook\.io|webflow\.io|framer\.website|framer\.ai|carrd\.co|vercel\.app|netlify\.app|herokuapp\.com|pages\.dev|wix\.com|squarespace\.com|weebly\.com|tumblr\.com|about\.me|beehiiv\.com|ghost\.io|hashnode\.dev|dev\.to|producthunt\.com|g2\.com|capterra\.com|trustpilot\.com|pitchbook\.com|dnb\.com|owler\.com|yelp\.com|reddit\.com|quora\.com|threads\.net|bsky\.app|bio\.link|beacons\.ai|lnk\.bio|calendly\.com|typeform\.com|google\.[a-z.]+|sites\.google\.com|forbes\.com|techcrunch\.com|prnewswire\.com|businesswire\.com|globenewswire\.com)$/;
 function ownSite(input) { const d = normaliseDomain(input); return d && !THIRD_PARTY.test(d) ? d : ''; }
 function normaliseDomain(input) {
     let d = String(input || '').trim().toLowerCase();
@@ -482,6 +493,8 @@ async function readWebsite(domain, kinds, deadline) {
             else
                 return { status: { ...base, state: 'unavailable', detail: `the site blocks automated reading (HTTP ${home.status})` }, pages: [] };
         }
+        if (home.status === 202 || home.status === 429)
+            return { status: { ...base, state: 'unavailable', detail: `the site refused the read twice (HTTP ${home.status}, retried once), so nothing from its pages is used` }, pages: [] };
         if (home.status !== 200)
             return { status: { ...base, state: 'unavailable', detail: `HTTP ${home.status}` }, pages: [] };
     }
@@ -757,6 +770,16 @@ async function readGleif(name, wdP, deadline, confirm = async () => false) {
             return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y has' : 'ies have'} a name like ${name}, but nothing ties ${pool.length === 1 ? 'it' : 'them'} to this company (no LEI in Wikidata, no Wikidata item matched by the website domain, and the legal name is not printed on the company's own site), so none is used` }, facts: [] };
         if (!pick)
             return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y is' : 'ies are'} named ${name}${iso2 ? ` but ${inCountry.length === 0 ? 'none' : inCountry.length} in ${iso2}` : ' and the country is not known'}; not matched, to avoid the wrong company` }, facts: [] };
+        // round 5: a record is used only if it is an operating company in the company's own country. Funds, sub-funds and
+        // records in another country than the one the company is known by are never printed as its legal entity.
+        {
+            const e = pick.attributes.entity;
+            const fund = /^FUND$/i.test(e.category || '') || /\b(sub.?fund|fund|sicav|ucits|fcp|unit trust|compartment)\b/i.test(`${e.legalForm?.other || ''} ${e.subCategory || ''} ${e.legalName.name}`);
+            const cc = [e.headquartersAddress?.country, e.legalAddress?.country].filter(Boolean);
+            const elsewhere = Boolean(iso2) && cc.length > 0 && !cc.includes(iso2) && (!lei || !normName(e.legalName.name).startsWith(normName(nm)));
+            if (fund || elsewhere)
+                return { status: { ...base, state: 'not_found', detail: `a legal entity record (LEI ${pick.attributes.lei}) was found but did not match the company: ${fund ? 'it is an investment fund record, not an operating company' : `it is registered in ${cc.join(' and ')}, not ${iso2}`}; nothing from it is used` }, facts: [] };
+        }
         const a = pick.attributes;
         const url = `https://search.gleif.org/#/record/${a.lei}`;
         const as_of = a.registration.lastUpdateDate ? (0, exports.dayOf)(a.registration.lastUpdateDate) : undefined;
@@ -1013,8 +1036,18 @@ async function readSec(name, cikReq, tickerReq, deadline, domain, wdP, confirm =
         if (op)
             add('Operating income or loss (filed)', `${money(op.val)} for the year ended ${op.end}, ${op.form} filed ${op.filed}`, op.filed, conceptUrl(concepts[3]));
         const last = rec?.filingDate?.[0];
-        if (last && Date.now() - Date.parse(last) > 540 * 86400000)
-            add('SEC filing activity', `last filing on ${last}; nothing filed since, so it may no longer be a listed or reporting company`, last);
+        // round 5: only a deregistration form ends a listing. Form D notices mean a private company that raised money.
+        if (rec && last && Date.now() - Date.parse(last) > 540 * 86400000) {
+            const forms = rec.form || [];
+            const dk = forms.findIndex(f => /^(15-12B|15-12G|15-15D|15F-12B|15F-12G|15F-15D|25-NSE|25)$/.test(f));
+            const periodic = forms.some(f => /^(10-K|10-Q|20-F|8-K|6-K|S-1|F-1)$/.test(f));
+            if (dk >= 0 && periodic)
+                add('SEC filing activity', `registration ended: Form ${forms[dk]} filed ${rec.filingDate[dk]}, and nothing filed since ${last}, so this SEC record is no longer a listed or reporting company`, rec.filingDate[dk]);
+            else if (forms.length && forms.every(f => /^D(\/A)?$/.test(f)))
+                add('SEC private offerings', `files only Form D notices of private fundraising, the last on ${last}; a private company, not a listed one`, last);
+            else
+                add('SEC last filing', `last filing on ${last}`, last);
+        }
         return { status: { ...base, state: 'found', detail: `CIK ${cik}${nameOnly ? ' (name match tied by ' + tie + ')' : ticker ? ' (by ticker ' + ticker.toUpperCase() + ')' : cikIn ? ' (CIK listed in Wikidata or chosen as a candidate)' : ''}; ${filings.length} recent filings listed`, url: browse }, facts, filings, fye, assumed: assumed || undefined };
     }
     catch (err) {
@@ -1055,6 +1088,8 @@ function candLine(c) { return `${c.label}${c.domain ? ' (' + c.domain + ')' : ''
 async function companyLookup(req) {
     const name = cleanText(String(req.name || '')).slice(0, 120);
     let domain = ownSite(String(req.domain || ''));
+    const domainGiven = Boolean(domain);
+    const thirdHost = req.domain && !domain ? normaliseDomain(String(req.domain)) : '';
     const pages = req.pages && req.pages.length ? req.pages : ['about', 'newsroom', 'careers', 'security'];
     const key = JSON.stringify([name.toLowerCase(), domain, pages, req.ticker || '', req.cik || '', Boolean(req.nested)]);
     const hit = cache.get(key);
@@ -1089,7 +1124,7 @@ async function companyLookup(req) {
     }
     const label = name || (wd.facts[0]?.value || '').split(':')[0];
     const wdBy = wd.status.state === 'found' ? wd.by || '' : '';
-    const noSite = { status: { id: 'website', name: exports.SOURCE_NAMES.website, state: 'skipped', detail: req.domain ? 'the domain given is not a public website name (IP addresses, local and internal names are never fetched)' : 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] };
+    const noSite = { status: { id: 'website', name: exports.SOURCE_NAMES.website, state: 'skipped', detail: thirdHost ? `the address given is on ${thirdHost}, a third party site, not the company's own website, so it is not read` : req.domain ? 'the domain given is not a public website name (IP addresses, local and internal names are never fetched)' : 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] };
     const siteDone = siteP ?? Promise.resolve(noSite);
     const site = await siteDone;
     // a thin site that links to the same brand on another domain (circles.life to circles.co): read that one too
@@ -1139,7 +1174,7 @@ async function companyLookup(req) {
         result.assumed = sec.assumed;
     // Round 3: a bare name that could be more than one company. The tool states which one it assumed, answers for it,
     // and gives short facts for up to two others, each kept apart. It never merges facts across candidates.
-    if (!req.domain && !req.nested && !req.cik) {
+    if (!domainGiven && !req.nested && !req.cik) {
         const probes = await probeP;
         const self = wd.status.state === 'found' ? [{ label: cleanText(wd.label || label), desc: clip(cleanText((wd.facts[0]?.value || '').split(': ').slice(1).join(': ') || 'Wikidata item'), 90), domain: domain || undefined, cik: wd.cik, qid: (wd.status.url || '').split('/').pop(), exact: true, from: 'Wikidata' }] : sec?.status.state === 'found' ? [{ label: cleanText((sec.facts[0]?.value || label).split(' (CIK')[0]), desc: 'US SEC registrant', cik: /CIK (\d+)/.exec(sec.status.detail)?.[1], exact: true, from: 'SEC EDGAR' }] : [];
         const cands = mergeCands([...self, ...(wd.cands || []), ...(sec?.cands || []), ...probes]);
@@ -1147,7 +1182,8 @@ async function companyLookup(req) {
         result.candidates = cands.map(candLine);
         const exact = cands.filter(c => c.exact);
         const primaryKnown = self.length > 0;
-        if (exact.length >= 2 || (!primaryKnown && cands.length >= 1)) {
+        // round 5: a match by name alone never stands on its own while another company of that name was found
+        if (exact.length >= 2 || (!primaryKnown && cands.length >= 1) || (primaryKnown && wdBy !== 'website' && cands.length >= 2)) {
             // no candidate is picked for the user: up to three are looked up side by side and each keeps its own facts
             // round 4: the candidate that fits the seller's own words is ranked first; weight of record only breaks ties
             const STOP = /^(with|that|this|from|your|their|they|them|have|will|into|over|more|most|than|sell|sells|selling|platform|software|solution|solutions|product|products|tool|tools|teams?|company|companies|business|helps?|using|based|built|make|makes|every|other|about|which|where|when|what|while|also|only|data|service|services|system|systems)$/;
@@ -1161,14 +1197,26 @@ async function companyLookup(req) {
             const nest = (c) => companyLookup({ name: c.label, domain: c.domain, cik: c.cik, pages: ['newsroom', 'about'], nested: true, budget, sec: true });
             const alts = await Promise.all(ranked.map(nest));
             const weight = (x) => x.facts.length + x.filings.length + x.news.length + x.pages.reduce((n, p) => n + p.dated_items.length + (p.blocks.length ? 1 : 0), 0);
+            const textOf = (x, c) => [c.desc, x.industry || '', ...x.facts.map(f => f.value), ...x.pages.flatMap(p => [p.title, p.description, ...p.blocks.slice(0, 6)])].join(' ').toLowerCase();
+            const B2B = /\b(software|platform|saas|enterprise|b2b|businesses|companies|teams|api|cloud|finance|planning|analytics|security|compliance|workflow|automation|integrations?|dashboards?|crm|erp|book a demo|request a demo|customers)\b/g;
+            const B2C = /\b(shop now|add to cart|free shipping|shipping|online store|our store|cart|handmade|recipes?|restaurant|menu|hotel|fashion|jewel\w*|cosmetics|toys?|ink sticks?|art supplies|gift cards?)\b/g;
+            const b2bOf = (x, c) => { const t = textOf(x, c); return new Set(t.match(B2B) || []).size - 2 * new Set(t.match(B2C) || []).size; };
             const fitOf = (x, c) => fitText([c.desc, x.industry || '', ...x.facts.map(f => f.value), ...x.pages.flatMap(p => [p.title, p.description, ...p.blocks.slice(0, 4)])].join(' '));
             // the same company found twice (same filer, same website or same legal entity) is shown once
-            const keyOf = (x, c) => [x.query.domain ? 'd:' + normaliseDomain(x.query.domain) : '', c.cik ? 'c:' + Number(c.cik) : '', ...x.sources.map(z => /CIK0*(\d+)/.exec(z.url || '')?.[1]).filter(Boolean).map(k => 'c:' + Number(k)), ...x.facts.filter(f => /\bLEI\b/i.test(f.field)).map(f => 'l:' + f.value)].filter(Boolean);
+            const legalKeys = (x) => [...x.pages.flatMap(p => p.legal || []), ...x.facts.filter(f => f.field === 'SEC registrant' || f.field === 'Legal entity').map(f => f.value.split(' (')[0])].map(n => 'n:' + (0, exports.normStrict)(n)).filter(k => k.length > 5);
+            const keyOf = (x, c) => [...legalKeys(x), x.query.domain ? 'd:' + normaliseDomain(x.query.domain) : '', c.cik ? 'c:' + Number(c.cik) : '', ...x.sources.map(z => /CIK0*(\d+)/.exec(z.url || '')?.[1]).filter(Boolean).map(k => 'c:' + Number(k)), ...x.facts.filter(f => /\bLEI\b/i.test(f.field)).map(f => 'l:' + f.value)].filter(Boolean);
             const seen = new Set();
-            const order = alts.map((x, i) => ({ x, c: ranked[i], fit: fitOf(x, ranked[i]), w: weight(x) }))
-                .sort((m, n) => n.fit - m.fit || n.w - m.w)
-                .filter(o => { const k = keyOf(o.x, o.c); if (k.some(z => seen.has(z)))
-                return false; k.forEach(z => seen.add(z)); return true; });
+            const kept = [];
+            const order = alts.map((x, i) => ({ x, c: ranked[i], fit: fitOf(x, ranked[i]), b2b: b2bOf(x, ranked[i]), w: weight(x) }))
+                .sort((m, n) => n.fit - m.fit || Math.sign(n.b2b - m.b2b) * (Math.abs(n.b2b - m.b2b) >= 2 ? 1 : 0) || n.w - m.w)
+                .filter(o => { const k = keyOf(o.x, o.c); if (k.some(z => seen.has(z))) {
+                const keep = kept.find(q => q.k.some(z => k.includes(z)));
+                if (keep) {
+                    keep.o.x = { ...keep.o.x, facts: [...keep.o.x.facts, ...o.x.facts.filter(f => !keep.o.x.facts.some(g => g.field === f.field))], filings: keep.o.x.filings.length ? keep.o.x.filings : o.x.filings, sources: [...keep.o.x.sources, ...o.x.sources.filter(z => z.state === 'found' && !keep.o.x.sources.some(y => y.id === z.id && y.state === 'found'))] };
+                    keep.o.c = { ...keep.o.c, cik: keep.o.c.cik || o.c.cik, domain: keep.o.c.domain || o.c.domain };
+                }
+                return false;
+            } k.forEach(z => seen.add(z)); kept.push({ o, k }); return true; });
             result = { ...result, facts: [], pages: [], news: [], filings: [], jobs: undefined, github: undefined, ambiguous: true, cands, candidates: cands.map(candLine), alternates: order.map(o => ({ ...o.x, assumed: candLine(o.c), fit: o.fit })) };
         }
     }
@@ -1233,7 +1281,10 @@ function tally(xs, n = 5) { const m = new Map(); for (const x of xs) {
         m.set(k, (m.get(k) || 0) + 1);
 } return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n); }
 const okTitle = (t) => t.length >= 3 && t.length <= 140 && !exports.INSTRUCTION.test(t) && !EMAIL.test(t);
-async function oneBoard(provider, slug, brand, trusted, deadline) {
+async function oneBoard(provider, slug, brand, trusted, deadline, tie = '') {
+    // round 5: a Lever or Ashby board guessed from the brand is used only when its own job descriptions name the company's website
+    let tied = false;
+    const tiedBy = (texts) => Boolean(tie) && texts.slice(0, 40).some(t => (t || '').toLowerCase().includes(tie.toLowerCase()));
     const fetched_at = nowIso();
     const ms = 3500;
     const s = encodeURIComponent(slug);
@@ -1256,20 +1307,30 @@ async function oneBoard(provider, slug, brand, trusted, deadline) {
             url = `https://boards.greenhouse.io/${slug}`;
         }
         else if (provider === 'lever') {
-            if (!trusted)
+            if (!trusted && !tie)
                 return null;
             const r = await getJson(`https://api.lever.co/v0/postings/${s}?mode=json`, deadline, UA, ms);
             if (!Array.isArray(r.json))
                 return null;
+            if (!trusted) {
+                tied = tiedBy(r.json.map(j => `${j.descriptionPlain || ''} ${j.additionalPlain || ''}`));
+                if (!tied)
+                    return null;
+            }
             rows = r.json.map(j => ({ title: cleanText(j.text || ''), dept: cleanText(j.categories?.department || j.categories?.team || ''), loc: cleanText(j.categories?.location || ''), date: j.createdAt ? new Date(j.createdAt).toISOString().slice(0, 10) : '' }));
             url = `https://jobs.lever.co/${slug}`;
         }
         else if (provider === 'ashby') {
-            if (!trusted)
+            if (!trusted && !tie)
                 return null;
             const r = await getJson(`https://api.ashbyhq.com/posting-api/job-board/${s}`, deadline, UA, ms);
             if (!r.json?.jobs)
                 return null;
+            if (!trusted) {
+                tied = tiedBy(r.json.jobs.map(j => j.descriptionPlain || ''));
+                if (!tied)
+                    return null;
+            }
             rows = r.json.jobs.map(j => ({ title: cleanText(j.title || ''), dept: cleanText(j.department || j.team || ''), loc: cleanText(j.location || ''), date: (j.publishedAt || '').slice(0, 10) }));
             url = `https://jobs.ashbyhq.com/${slug}`;
         }
@@ -1300,9 +1361,16 @@ async function oneBoard(provider, slug, brand, trusted, deadline) {
         }
         else if (provider === 'smartrecruiters') {
             const r = await getJson(`https://api.smartrecruiters.com/v1/companies/${s}/postings?limit=100`, deadline, UA, ms);
-            const c = r.json?.content || [];
+            let c = r.json?.content || [];
             if (!c.length || (!trusted && !nameMatches(c[0].company?.name || '', brand)))
                 return null;
+            const tf = typeof r.json?.totalFound === 'number' ? r.json.totalFound : c.length;
+            if (tf > c.length && deadline.left() > 2000) {
+                const more = await Promise.all([100, 200, 300, 400].filter(o => o < tf).map(o => getJson(`https://api.smartrecruiters.com/v1/companies/${s}/postings?limit=100&offset=${o}`, deadline, UA, ms).catch(() => null)));
+                for (const m of more)
+                    c = c.concat(m?.json?.content || []);
+            }
+            wdTotal = tf;
             rows = c.map(j => ({ title: cleanText(j.name || ''), dept: cleanText(j.department?.label || ''), loc: cleanText([j.location?.city, j.location?.country].filter(Boolean).join(', ')), date: (j.releasedDate || '').slice(0, 10) }));
             url = `https://careers.smartrecruiters.com/${slug}`;
         }
@@ -1310,7 +1378,11 @@ async function oneBoard(provider, slug, brand, trusted, deadline) {
         if (!rows.length)
             return null;
         const newest = rows.map(x => x.date).filter(Boolean).sort().pop();
-        return { board: provider, slug, url, total: Math.max(rows.length, wdTotal), depts: tally(rows.map(x => x.dept), 6), locs: tally(rows.map(x => x.loc.split(/[;|]/)[0]), 5), titles: rows.slice(0, 120), newest, fetched_at, how: trusted ? "linked from the company's own pages" : 'the board name matches the company name' };
+        // round 5: a board whose newest posting is over a year old is an abandoned board, not open roles
+        if (newest && Date.now() - Date.parse(newest) > 365 * 86400000)
+            return null;
+        const total = Math.max(rows.length, wdTotal);
+        return { board: provider, slug, url, total, sampled: total > rows.length ? rows.length : undefined, depts: tally(rows.map(x => x.dept), 6), locs: tally(rows.map(x => x.loc.split(/[;|]/)[0]), 5), titles: rows.slice(0, 120), newest, fetched_at, tied: tied || undefined, how: trusted ? "linked from the company's own pages" : tied ? `its job descriptions name ${tie}` : 'the board name matches the company name' };
     }
     catch {
         return null;
@@ -1327,7 +1399,7 @@ function startJobs(name, domain, deadline) {
     const slugs = [...new Set([compact(brand), domain ? domain.split('.')[0] : ''].filter(x => x && x.length >= 3))].slice(0, 2);
     if (!brand || !slugs.length)
         return Promise.resolve([]);
-    return Promise.all(slugs.flatMap(sl => ['greenhouse', 'workable', 'smartrecruiters'].map(p => oneBoard(p, sl, brand, false, deadline))));
+    return Promise.all([...slugs.flatMap(sl => ['greenhouse', 'workable', 'smartrecruiters'].map(p => oneBoard(p, sl, brand, false, deadline))), ...(domain ? slugs.slice(0, 1).flatMap(sl => ['ashby', 'lever'].map(p => oneBoard(p, sl, brand, false, deadline, domain))) : [])]);
 }
 async function finishJobs(name, links, guessed, deadline, country = '') {
     const fetched_at = nowIso();
@@ -1336,7 +1408,7 @@ async function finishJobs(name, links, guessed, deadline, country = '') {
     const linked = await Promise.all(links.slice(0, 3).map(l => { const [p, s] = l.split(':'); return oneBoard(p, s, brand, true, deadline); }));
     // a board found by name only is kept when its roles sit in the company's own country; with no known country, only a
     // board whose name has two or more words matching the company (for example "Thought Machine") is kept
-    const g = (await guessed).filter(j => j && (country ? boardInCountry(j, country) : (0, exports.normStrict)(brand).split(' ').length >= 2));
+    const g = (await guessed).filter(j => j && (j.tied || (country ? boardInCountry(j, country) : (0, exports.normStrict)(brand).split(' ').length >= 2)));
     const best = [...linked, ...g].filter(Boolean).sort((a, b) => b.total - a.total)[0];
     const pick = linked.find(Boolean) || best;
     if (!pick)

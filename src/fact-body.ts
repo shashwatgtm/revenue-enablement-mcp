@@ -374,7 +374,10 @@ function fitCheck(r: LookupResult, fs: F[], c: Ctx, who: string): string[] {
 const INTERNAL = /\b(the board names no team|buying function|not a need for what you sell|MISSING|this seller|the seller|the record shows|cited fact|playbook|an assumption|the tool|looked up|F\d+\b)/i;
 // an email speaks to the reader: "its controls" and "they are hiring" become "your controls" and "you are hiring"
 const you = (t: string) => t.replace(/\bthey are\b/gi, 'you are').replace(/\bthey're\b/gi, "you're").replace(/\bthey have\b/gi, 'you have').replace(/\btheir\b/gi, 'your').replace(/\bits\b/g, 'your').replace(/\bthey\b/gi, 'you').replace(/\bthem\b/gi, 'you');
-function bottomLine(reads: Read[], c: Ctx): string {
+function bottomLine(reads0: Read[], c: Ctx): string {
+  // round 5: a hiring count with no team in the seller's function never leads while another fact exists
+  const weak = (x: Read) => x.f.kind === 'jobs' && x.w <= 3;
+  const reads = [...reads0.filter(x => !weak(x)), ...reads0.filter(weak)];
   const a = reads[0], b = reads[1];
   if (!a) return `**Bottom line:** no dated trigger was found in the sources read, so lead with discovery: open with ${c.P.entry}, and use the questions below to find the event that makes this urgent.`;
   return `**Bottom line:** lead with ${a.theme} ${R(a.f)}: ${trimDot(a.so)}.${b ? ` Back it with ${b.theme} ${R(b.f)}: ${low(trimDot(b.so))}.` : ''}`;

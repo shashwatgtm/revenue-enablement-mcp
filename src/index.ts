@@ -3610,7 +3610,7 @@ function executeDemoScriptBuilder(args: Record<string, unknown>): string {
 // =============================================================================
 
 export const SERVER_NAME = 'revenue-enablement-mcp';
-export const SERVER_VERSION = '1.7.0';
+export const SERVER_VERSION = '1.8.0';
 
 const ISO_NAMES: Record<string, string> = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
 function isoCountry(code: string | undefined): string | undefined { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }

@@ -10,7 +10,7 @@ export type SourceId = 'website' | 'wikidata' | 'gleif' | 'gdelt' | 'sec' | 'job
 export type SourceState = 'found' | 'not_found' | 'unavailable' | 'skipped';
 export interface SourceStatus { id: SourceId; name: string; state: SourceState; detail: string; url?: string; fetched_at: string; }
 export interface Fact { field: string; value: string; source: SourceId; source_name: string; source_url: string; fetched_at: string; as_of?: string; }
-export interface PageRead { ext?: string[]; boards?: string[]; gh?: string[]; legal?: string[]; text?: string; dropped?: number; url: string; kind: string; title: string; description: string; blocks: string[]; fetched_at: string; last_modified?: string; prices: string[]; certifications: string[]; job_links: number; dated_items: { date: string; text: string }[]; }
+export interface PageRead { listing?: { exchange: string; ticker: string; text: string }[]; calendar?: { date: string; text: string }[]; ext?: string[]; boards?: string[]; gh?: string[]; legal?: string[]; text?: string; dropped?: number; url: string; kind: string; title: string; description: string; blocks: string[]; fetched_at: string; last_modified?: string; prices: string[]; certifications: string[]; job_links: number; dated_items: { date: string; text: string }[]; }
 export interface NewsItem { title: string; url: string; outlet: string; date: string; tags: string[]; redacted: boolean; source: SourceId; }
 export interface LookupResult {
   query: { name: string; domain: string };
@@ -19,7 +19,7 @@ export interface LookupResult {
   facts: Fact[];
   pages: PageRead[];
   news: NewsItem[];
-  filings: { form: string; date: string; items: string; url: string; summary?: string }[];
+  filings: { form: string; date: string; items: string; url: string; summary?: string; summaryItem?: string }[];
   country?: string;
   industry?: string;
   candidates: string[];
@@ -240,16 +240,31 @@ const PAGE_KINDS: [string, RegExp][] = [
   ['pricing', /\/(pricing|plans|price)(\/|$|\.)/i],
   ['about', /\/(about|about-us|company|who-we-are|our-story)(\/|$|\.)/i],
   ['newsroom', /\/(news|newsroom|press|press-releases|media|announcements)(\/|$|\.)/i],
+  ['investors', /\/(investors?|investor-relations|ir|shareholders?|shareholder-information|investisseurs|aktionaere|inversores)(\/|$|\.)/i],
   ['careers', /\/(careers|jobs|join-us|work-with-us)(\/|$|\.)/i],
   ['security', /\/(security|trust|trust-center|compliance)(\/|$|\.)/i],
   ['customers', /\/(customers|case-studies|customer-stories|success-stories)(\/|$|\.)/i],
   ['products', /\/(products?|platform|solutions?)(\/|$|\.)/i],
 ];
-const GUESS: Record<string, string[]> = { pricing: ['/pricing'], about: ['/about', '/about-us', '/company'], newsroom: ['/newsroom', '/news', '/press'], careers: ['/careers', '/jobs'], security: ['/security', '/trust'], customers: ['/customers'], products: ['/products', '/platform'] };
+const GUESS: Record<string, string[]> = { pricing: ['/pricing'], about: ['/about', '/about-us', '/company'], newsroom: ['/newsroom', '/news', '/press'], investors: ['/investors', '/investor-relations'], careers: ['/careers', '/jobs'], security: ['/security', '/trust'], customers: ['/customers'], products: ['/products', '/platform'] };
 const BAD_PATH = /\/(login|signin|sign-in|signup|sign-up|register|account|cart|checkout|contact|people|team|leadership|our-team|management|board|author|user)s?(\/|$|\.)/i;
 const CERTS = /\b(ISO\s?\/?(?:IEC\s)?27001|ISO\s?27701|ISO\s?9001|SOC\s?2(?:\s?Type\s?(?:II|2|I|1))?|SOC\s?1|PCI[\s-]?DSS|HIPAA|HITRUST|FedRAMP|GDPR|CCPA|DPDP|TISAX|C5|IRAP|CSA STAR|Cyber Essentials(?: Plus)?)\b/gi;
 const PRICE = /(?:(?:US)?\$|\u20ac|\u00a3|\u20b9|USD\s?|EUR\s?|GBP\s?|INR\s?)\s?\d[\d,]*(?:\.\d{1,2})?(?:\s?(?:\/|per)\s?(?:user|seat|month|mo|year|yr|agent|license)[a-z]*)*/gi;
 const DATE_TXT = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+20\d\d|\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+20\d\d|20\d\d-\d\d-\d\d)\b/i;
+
+// round 6: listings outside the US, read from the company's own pages (exchange named with a listing verb, or "EXCH: TICKER")
+const EXCH_LONG = String.raw`London Stock Exchange|Australian Securities Exchange|National Stock Exchange of India|Bombay Stock Exchange|Toronto Stock Exchange|TSX Venture Exchange|Euronext(?: Paris| Amsterdam| Brussels| Dublin| Lisbon| Oslo| Growth| Milan)?|SIX Swiss Exchange|Hong Kong Stock Exchange|Stock Exchange of Hong Kong|Singapore Exchange|Frankfurt Stock Exchange|Deutsche B[\u00f6o]rse|Nasdaq (?:Stockholm|Copenhagen|Helsinki|First North(?: Growth Market)?|Nordic|Tallinn|Riga|Vilnius|Iceland)|Oslo B[\u00f8o]rs|Johannesburg Stock Exchange|Tokyo Stock Exchange|Korea Exchange|Borsa Italiana|Bolsa de Madrid|Warsaw Stock Exchange|Tel Aviv Stock Exchange|Bursa Malaysia|Indonesia Stock Exchange|Stock Exchange of Thailand|Philippine Stock Exchange|Saudi Exchange|Dubai Financial Market|Abu Dhabi Securities Exchange|Nairobi Securities Exchange|Nigerian Exchange|Egyptian Exchange|Casablanca Stock Exchange|NZX Main Board|AIM market|Alternative Investment Market|New York Stock Exchange|Nasdaq Global (?:Select )?Market|Nasdaq Capital Market`;
+const EXCH_CODE = String.raw`LSE|AIM|ASX|NSE|BSE|TSX|TSXV|SIX|HKEX|SEHK|SGX|XETRA|FWB|ETR|OMXS|OMXC|OMXH|JSE|TYO|KRX|KOSDAQ|KOSPI|BIT|BME|WSE|GPW|TASE|TLV|MYX|KLSE|IDX|PSE|TADAWUL|DFM|ADX|NGX|EGX|NZX|EPA|AMS|EBR|ELI|BVMF|BMV|NYSE|NASDAQ|Nasdaq`;
+const LIST_VERB = new RegExp(String.raw`\b(?:listed on|listing on|quoted on|traded on|trades on|admitted to trading on|shares (?:are|were) (?:listed|traded|quoted) on)\s+(?:the\s+)?(${EXCH_LONG}|${EXCH_CODE})\b`, 'g');
+const LIST_TICK = new RegExp(String.raw`\b(${EXCH_CODE})\s?:\s?([A-Z][A-Z0-9.]{0,9})\b`, 'g');
+const RESULTS_EVT = /\b(?:(?:half[- ]year|interim|annual|full[- ]year|preliminary|first[- ]quarter|second[- ]quarter|third[- ]quarter|fourth[- ]quarter|Q[1-4]|quarterly|H[12]|FY ?\d{2,4})\b[^.]{0,60}\b(?:results|report|trading update|earnings)\b|annual general meeting|\bAGM\b|trading update)/i;
+function listingsIn(text: string): { exchange: string; ticker: string; text: string }[] {
+  const out: { exchange: string; ticker: string; text: string }[] = [];
+  const around = (i: number, len: number) => { const s = text.lastIndexOf('. ', i); const e = text.indexOf('. ', i + len); return clip(text.slice(Math.max(s < 0 ? 0 : s + 2, i - 160), e < 0 ? i + len + 160 : Math.min(e + 1, i + len + 160)).trim(), 220); };
+  for (const m of text.matchAll(LIST_VERB)) { if (out.length >= 2) break; if (!out.some(o => o.exchange === m[1])) out.push({ exchange: m[1], ticker: '', text: around(m.index ?? 0, m[0].length) }); }
+  for (const m of text.matchAll(LIST_TICK)) { if (out.length >= 3) break; const o = out.find(x => x.exchange === m[1]); if (o) { if (!o.ticker) o.ticker = m[2]; continue; } out.push({ exchange: m[1], ticker: m[2], text: around(m.index ?? 0, m[0].length) }); }
+  return out.map(o => namesPerson(o.text) || INSTRUCTION.test(o.text) ? { ...o, text: '' } : o);
+}
 
 function normCert(c: string): string {
   const u = c.replace(/\s+/g, ' ').trim().toUpperCase();
@@ -263,7 +278,7 @@ function normCert(c: string): string {
 }
 // Round 4: an archive, shortener, social network or directory is never read as a company's own website
 const THIRD_PARTY = /(^|\.)(archive\.org|archive\.ph|archive\.today|archive\.is|bit\.ly|t\.co|tinyurl\.com|goo\.gl|ow\.ly|linktr\.ee|facebook\.com|fb\.com|linkedin\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com|medium\.com|substack\.com|crunchbase\.com|wikipedia\.org|wikidata\.org|github\.com|gitlab\.com|google\.com|notion\.site|wixsite\.com|blogspot\.com|wordpress\.com|angel\.co|wellfound\.com|apple\.com|bloomberg\.com|zoominfo\.com|glassdoor\.com|indeed\.com|github\.io|gitbook\.io|webflow\.io|framer\.website|framer\.ai|carrd\.co|vercel\.app|netlify\.app|herokuapp\.com|pages\.dev|wix\.com|squarespace\.com|weebly\.com|tumblr\.com|about\.me|beehiiv\.com|ghost\.io|hashnode\.dev|dev\.to|producthunt\.com|g2\.com|capterra\.com|trustpilot\.com|pitchbook\.com|dnb\.com|owler\.com|yelp\.com|reddit\.com|quora\.com|threads\.net|bsky\.app|bio\.link|beacons\.ai|lnk\.bio|calendly\.com|typeform\.com|google\.[a-z.]+|sites\.google\.com|forbes\.com|techcrunch\.com|prnewswire\.com|businesswire\.com|globenewswire\.com)$/;
-export function ownSite(input: string): string { const d = normaliseDomain(input); return d && !THIRD_PARTY.test(d) ? d : ''; }
+export function ownSite(input: string, brand = ''): string { const d = normaliseDomain(input); if (!d) return ''; if (!THIRD_PARTY.test(d)) return d; const parts = d.split('.'); const apex = parts.length === 2 || (parts.length === 3 && /^(co|com|org|net)$/.test(parts[1])); const b = brand.toLowerCase().replace(/[^a-z0-9]/g, ''); return apex && b.length >= 3 && parts[0] === b ? d : ''; }
 export function normaliseDomain(input: string): string {
   let d = String(input || '').trim().toLowerCase();
   d = d.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^www\./, '');
@@ -301,7 +316,7 @@ export function readPage(html: string, url: string, kind: string, fetched_at: st
   const prices = kind === 'pricing' ? [...new Set((text.match(PRICE) || []).map(p => p.trim()))].slice(0, 12) : [];
   const jobLinks = kind === 'careers' ? (html.match(/href=["'][^"']*(?:\/job\/|\/jobs\/[^"']+|greenhouse\.io|lever\.co|workable\.com|ashbyhq\.com|smartrecruiters\.com|myworkdayjobs\.com)[^"']*["']/gi) || []).length : 0;
   const dated_items: { date: string; text: string }[] = [];
-  if (kind === 'newsroom') {
+  if (kind === 'newsroom' || kind === 'investors') {
     // a headline takes a date only when that date is printed in it, or is the one date clearly nearest to it
     const flat = cleanText(body.replace(/<time[^>]*datetime=["'](\d{4}-\d\d-\d\d)[^"']*["'][^>]*>[\s\S]*?<\/time>/gi, ' $1 '));
     const dates = [...flat.matchAll(new RegExp(DATE_TXT.source, 'gi'))].map(x => ({ i: x.index ?? 0, d: x[1] }));
@@ -324,7 +339,21 @@ export function readPage(html: string, url: string, kind: string, fetched_at: st
   }
   const lm = lastMod && Number.isFinite(Date.parse(lastMod)) ? new Date(Date.parse(lastMod)).toISOString().slice(0, 10) : undefined;
   const whole = cleanText(html.replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, ' '));
-  return { dropped: droppedCounter - d0, url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lm, prices, certifications, job_links: jobLinks, dated_items, boards: boardLinks(html), gh: githubLinks(html), ext: kind === 'home' ? [...new Set([...html.matchAll(/href=["']https?:\/\/([a-z0-9.-]+)/gi)].map(m => normaliseDomain(m[1])).filter(Boolean))].slice(0, 60) : undefined, legal: legalNames(whole), text: kind === 'home' || kind === 'about' ? whole.slice(0, 200_000) : undefined };
+  const listing = ['home', 'about', 'investors'].includes(kind) ? listingsIn(whole) : [];
+  const calendar: { date: string; text: string }[] = [];
+  if (kind === 'investors') {
+    for (const b of [...blocks, ...text.split(/(?<=[.!?])\s+/).filter(s => s.length >= 15 && s.length <= 240)]) {
+      if (!RESULTS_EVT.test(b) || PERSON_ROLE.test(b)) continue;
+      const d = DATE_TXT.exec(b)?.[1];
+      if (!d) continue;
+      const t = Date.parse(d.replace(/(\d)(st|nd|rd|th)/, '$1'));
+      if (!Number.isFinite(t) || t < Date.now() - 86400000 || t > Date.now() + 400 * 86400000) continue;
+      const iso = new Date(t + 12 * 3600000).toISOString().slice(0, 10);
+      if (!calendar.some(c => c.date === iso)) calendar.push({ date: iso, text: clip(b, 200) });
+      if (calendar.length >= 3) break;
+    }
+  }
+  return { listing: listing.length ? listing : undefined, calendar: calendar.length ? calendar : undefined, dropped: droppedCounter - d0, url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lm, prices, certifications, job_links: jobLinks, dated_items, boards: boardLinks(html), gh: githubLinks(html), ext: kind === 'home' ? [...new Set([...html.matchAll(/href=["']https?:\/\/([a-z0-9.-]+)/gi)].map(m => normaliseDomain(m[1])).filter(Boolean))].slice(0, 60) : undefined, legal: legalNames(whole), text: kind === 'home' || kind === 'about' ? whole.slice(0, 200_000) : undefined };
 }
 
 function readFeed(xml: string, domain: string): NewsItem[] {
@@ -377,6 +406,7 @@ async function readWebsite(domain: string, kinds: string[], deadline: Deadline):
     try { u = new URL(decode(h), home.finalUrl); } catch { continue; }
     if (!/^https?:$/.test(u.protocol) || !sameSite(u.host, domain) || BAD_PATH.test(u.pathname)) continue;
     for (const [kind, re] of PAGE_KINDS) if (!found[kind] && re.test(u.pathname) && u.pathname.split('/').filter(Boolean).length <= 3) found[kind] = u.origin + u.pathname;
+    if (!found.investors && /^(investors?|ir|investorrelations)\./i.test(u.host)) found.investors = u.origin + u.pathname;
   }
   const wanted = kinds.slice(0, 4);
   if (wanted.filter(k => found[k]).length < Math.min(2, wanted.length) && robotsAllows(rules, '/sitemap.xml')) {
@@ -393,6 +423,8 @@ async function readWebsite(domain: string, kinds: string[], deadline: Deadline):
     } catch { /* sitemap is optional */ }
   }
   const targets: [string, string][] = wanted.map(k => [k, found[k] || (new URL(home.finalUrl).origin + (GUESS[k]?.[0] || '/'))]);
+  // round 6: the investor relations page, when the site links one, is a main dated source for listed companies outside the US
+  if (found.investors && !wanted.includes('investors')) targets.push(['investors', found.investors]);
   const feedTag = /<link[^>]+type=["']application\/(?:rss|atom)\+xml["'][^>]*>/i.exec(home.text)?.[0] || '';
   const feedHref = (/href=["']([^"']+)["']/i.exec(feedTag) || [])[1];
   let feedDropped = 0;
@@ -484,12 +516,16 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     const labels: Record<string, string> = {};
     const idList = [...refIds].slice(0, 50);
     if (idList.length) {
-      const lab = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${idList.join('|')}&props=labels|claims&languages=en|mul&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null }));
-      for (const [id, ent] of Object.entries(lab.json?.entities || {})) {
-        labels[id] = (ent.labels?.en?.value || ent.labels?.mul?.value) || id;
-        // a person never appears: owners or parents that are humans (P31 = Q5) are left out
-        if (claimVals(ent, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5')) labels[id] = '';
-      }
+      // round 6: labels alone for every referenced item (claims of exchanges and countries are large and made the call time out);
+      // claims only for owners and parents, to leave out people
+      const ownerIds = [...new Set(['P749', 'P127', 'P355'].flatMap(p => claimVals(e, p).map(c => qid(c.mainsnak.datavalue?.value)).filter(Boolean)))].slice(0, 25);
+      const [lab, own] = await Promise.all([
+        getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${idList.join('|')}&props=labels&languages=en|mul&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null })),
+        ownerIds.length ? getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${ownerIds.join('|')}&props=claims&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null })) : Promise.resolve({ status: 0, json: null }),
+      ]);
+      for (const [id, ent] of Object.entries(lab.json?.entities || {})) labels[id] = (ent.labels?.en?.value || ent.labels?.mul?.value) || id;
+      // a person never appears: owners, parents or units that are humans (P31 = Q5) are left out; if that check could not be read, owners are left out
+      for (const id of ownerIds) { const ent = own.json?.entities?.[id]; if (!ent || claimVals(ent, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5')) labels[id] = ''; }
     }
     const L = (p: string, max = 3) => claimVals(e, p).map(c => labels[qid(c.mainsnak.datavalue?.value)]).filter(Boolean).slice(0, max);
     const facts: Fact[] = [];
@@ -576,7 +612,7 @@ async function readGleif(name: string, wdP: Promise<WdOut>, deadline: Deadline, 
     return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${how}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
   } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] }; }
 }
-const COUNTRY_ISO: Record<string, string> = { 'united states': 'US', 'united states of america': 'US', 'india': 'IN', 'united kingdom': 'GB', 'germany': 'DE', 'france': 'FR', 'singapore': 'SG', 'united arab emirates': 'AE', 'saudi arabia': 'SA', 'australia': 'AU', 'canada': 'CA', 'japan': 'JP', 'netherlands': 'NL', 'sweden': 'SE', 'switzerland': 'CH', 'spain': 'ES', 'italy': 'IT', 'ireland': 'IE', 'israel': 'IL', 'indonesia': 'ID', 'malaysia': 'MY', 'philippines': 'PH', 'vietnam': 'VN', 'thailand': 'TH', 'brazil': 'BR', 'mexico': 'MX', 'south africa': 'ZA', 'nigeria': 'NG', 'kenya': 'KE', 'egypt': 'EG', 'qatar': 'QA', 'denmark': 'DK', 'norway': 'NO', 'finland': 'FI', 'belgium': 'BE', 'austria': 'AT', 'poland': 'PL', 'new zealand': 'NZ', 'south korea': 'KR', 'china': 'CN', 'hong kong': 'HK', 'luxembourg': 'LU' };
+export const COUNTRY_ISO: Record<string, string> = { 'united states': 'US', 'united states of america': 'US', 'india': 'IN', 'united kingdom': 'GB', 'germany': 'DE', 'france': 'FR', 'singapore': 'SG', 'united arab emirates': 'AE', 'saudi arabia': 'SA', 'australia': 'AU', 'canada': 'CA', 'japan': 'JP', 'netherlands': 'NL', 'sweden': 'SE', 'switzerland': 'CH', 'spain': 'ES', 'italy': 'IT', 'ireland': 'IE', 'israel': 'IL', 'indonesia': 'ID', 'malaysia': 'MY', 'philippines': 'PH', 'vietnam': 'VN', 'thailand': 'TH', 'brazil': 'BR', 'mexico': 'MX', 'south africa': 'ZA', 'nigeria': 'NG', 'kenya': 'KE', 'egypt': 'EG', 'qatar': 'QA', 'denmark': 'DK', 'norway': 'NO', 'finland': 'FI', 'belgium': 'BE', 'austria': 'AT', 'poland': 'PL', 'new zealand': 'NZ', 'south korea': 'KR', 'china': 'CN', 'hong kong': 'HK', 'luxembourg': 'LU' };
 
 // ---------- GDELT ----------
 const TAGS: [string, RegExp][] = [
@@ -690,11 +726,11 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
       cik = hit.cik;
       if (nameOnly) secCand = cands;
     }
-    const c10 = cik.padStart(10, '0');
+    let c10 = cik.padStart(10, '0');
     const subUrl = `https://data.sec.gov/submissions/CIK${c10}.json`;
-    const [sub, ...con] = await subFor(cik) as [{ status: number; json: any }, ...{ status: number; json: { units?: { USD?: SecUnit[] } } | null }[]];
+    let [sub, ...con] = await subFor(cik) as [{ status: number; json: any }, ...{ status: number; json: { units?: { USD?: SecUnit[] } } | null }[]];
     if (!sub.json) return { status: { ...base, state: 'unavailable', detail: sub.status === 403 ? 'SEC refused the request (HTTP 403)' : `HTTP ${sub.status}` }, facts: [], filings: [] };
-    const s = sub.json;
+    let s = sub.json;
     if (nameOnly) {
       const site = normaliseDomain(String(s.website || ''));
       const siteOk = Boolean(domain && site && (site === domain || site.endsWith('.' + domain) || domain.endsWith('.' + site)));
@@ -719,10 +755,23 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
         return { status: { ...base, state: 'not_found', detail: `an SEC registrant named ${cleanText(s.name)} (CIK ${cik}${secCity ? ', business address ' + cleanText(secCity) : ''}) has a matching name, but nothing ties it to ${domain || name} (no matching website, ticker, Wikidata CIK, headquarters city or legal name on its site), so it is not used` }, facts: [], filings: [], candidates: secCand, cands: secCands };
       }
     }
+    // round 6: a company that registered again under a newer CIK (for example a new listing after an earlier take-private)
+    // is read from the newest record; the older CIK is named so the switch is visible
+    let olderNote = '';
+    {
+      const lastOf = (j: any): string => j?.filings?.recent?.filingDate?.[0] || '';
+      if (lastOf(s) && Date.now() - Date.parse(lastOf(s)) > 365 * 86400000) {
+        const nx = await newerCik(s.name, cik, deadline).catch(() => null);
+        if (nx && lastOf(nx.json) > lastOf(s)) {
+          const [sub2, ...con2] = await subFor(nx.cik);
+          if (sub2?.json) { olderNote = `; an older registration under the same name, CIK ${cik} (${cleanText(s.name)}), last filed ${lastOf(s)}`; cik = nx.cik; c10 = cik.padStart(10, '0'); s = sub2.json; con = con2; }
+        }
+      }
+    }
     const browse = `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c10}`;
     const facts: Fact[] = [];
     const add = (field: string, value: string, as_of?: string, url = browse) => { if (value) facts.push({ field, value, source: 'sec', source_name: SOURCE_NAMES.sec, source_url: url, fetched_at, as_of }); };
-    add('SEC registrant', `${cleanText(s.name)} (CIK ${cik})${s.sicDescription ? ', SIC: ' + s.sicDescription : ''}`);
+    add('SEC registrant', `${cleanText(s.name)} (CIK ${cik})${s.sicDescription ? ', SIC: ' + s.sicDescription : ''}${olderNote}`);
     const fye = s.fiscalYearEnd && /^\d{4}$/.test(s.fiscalYearEnd) ? s.fiscalYearEnd : undefined;
     if (fye) add('Fiscal year ends', `${MONTHS[Number(fye.slice(0, 2)) - 1]} ${Number(fye.slice(2))}`);
     const rec = s.filings?.recent;
@@ -735,12 +784,12 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
       }
       // read what each recent 8-K item actually says (first sentences of the item), so a filing is never described by its code alone
       const want = ['1.01', '2.01', '2.05', '1.05', '1.02', '2.06', '5.02', '8.01'];
-      const tgt = filings.filter(f => f.form === '8-K' && Date.now() - Date.parse(f.date) < 365 * 86400000 && f.items.split(',').some(i => want.includes(i))).slice(0, 3);
+      const tgt = filings.filter(f => f.form === '8-K' && Date.now() - Date.parse(f.date) < 365 * 86400000 && f.items.split(',').some(i => want.includes(i))).slice(0, 4);
       await Promise.all(tgt.map(async f => {
         try {
           const r = await getText(f.url, { deadline, ua: SEC_UA, maxBytes: 700_000, ms: 3000 });
           const it = want.find(i => f.items.split(',').includes(i)) as string;
-          if (r.status === 200) { const sm = itemSummary(r.text, it); if (sm) f.summary = sm; }
+          if (r.status === 200) { const sm = itemSummary(r.text, it); f.summaryItem = it; if (sm) f.summary = sm; }
         } catch { /* the item code is still shown */ }
       }));
       const k = rec.form.findIndex((f: string) => f === '10-K' || f === '20-F');
@@ -762,11 +811,28 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
     if (op) add('Operating income or loss (filed)', `${money(op.val)} for the year ended ${op.end}, ${op.form} filed ${op.filed}`, op.filed, conceptUrl(concepts[3]));
     const last = rec?.filingDate?.[0];
     // round 5: only a deregistration form ends a listing. Form D notices mean a private company that raised money.
-    if (rec && last && Date.now() - Date.parse(last) > 540 * 86400000) {
-      const forms: string[] = rec.form || [];
-      const dk = forms.findIndex(f => /^(15-12B|15-12G|15-15D|15F-12B|15F-12G|15F-15D|25-NSE|25)$/.test(f));
-      const periodic = forms.some(f => /^(10-K|10-Q|20-F|8-K|6-K|S-1|F-1)$/.test(f));
-      if (dk >= 0 && periodic) add('SEC filing activity', `registration ended: Form ${forms[dk]} filed ${rec.filingDate[dk]}, and nothing filed since ${last}, so this SEC record is no longer a listed or reporting company`, rec.filingDate[dk]);
+    // round 6: a Form 15 with no periodic report after it ends the registration even when it is recent, and the owner is
+    // read from the merger or change in control 8-K filed around it
+    const forms0: string[] = rec?.form || [];
+    const stale0 = Boolean(last) && Date.now() - Date.parse(last as string) > 540 * 86400000;
+    const dk0 = forms0.findIndex(f => /^(15-12B|15-12G|15-15D|15F-12B|15F-12G|15F-15D)$/.test(f) || (stale0 && /^(25-NSE|25)$/.test(f)));
+    const deregNow = dk0 >= 0 && !forms0.slice(0, dk0).some(f => /^(10-K|10-Q|20-F|6-K|40-F)$/.test(f)) && forms0.some(f => /^(10-K|10-Q|20-F|8-K|6-K|S-1|F-1)$/.test(f));
+    if (rec && last && (stale0 || deregNow)) {
+      const forms: string[] = forms0;
+      const dk = dk0;
+      if (deregNow) {
+        add('SEC filing activity', `registration ended: Form ${forms[dk]} filed ${rec.filingDate[dk]}${last !== rec.filingDate[dk] ? ` (the last filing of any kind was on ${last})` : ''}, so this SEC record is no longer a listed or reporting company`, rec.filingDate[dk]);
+        let mi = -1;
+        for (let i = Math.max(0, dk - 4); i < Math.min(forms.length, dk + 30) && mi < 0; i++) if (/^8-K/.test(forms[i]) && /\b(5\.01|2\.01)\b/.test(rec.items?.[i] || '')) mi = i;
+        if (mi >= 0) {
+          const url8 = `https://www.sec.gov/Archives/edgar/data/${cik}/${rec.accessionNumber[mi].replace(/-/g, '')}/${rec.primaryDocument[mi]}`;
+          try {
+            const r8 = await getText(url8, { deadline: deadline.left() > 2000 ? deadline : new Deadline(2000), ua: SEC_UA, maxBytes: 1_200_000, ms: 3000 });
+            const o = r8.status === 200 ? ownerFrom(r8.text) : null;
+            if (o) { add('Owner after deregistration', o.owner, rec.filingDate[mi], url8); if (o.text) add('Owner after deregistration, filing text', o.text, rec.filingDate[mi], url8); }
+          } catch { /* the registration note still stands */ }
+        }
+      }
       else if (forms.length && forms.every(f => /^D(\/A)?$/.test(f))) add('SEC private offerings', `files only Form D notices of private fundraising, the last on ${last}; a private company, not a listed one`, last);
       else add('SEC last filing', `last filing on ${last}`, last);
     }
@@ -795,7 +861,7 @@ function mergeCands(xs: Cand[]): Cand[] {
 export function candLine(c: Cand): string { return `${c.label}${c.domain ? ' (' + c.domain + ')' : ''}${c.ticker ? ', ticker ' + c.ticker : ''}: ${c.desc} [found in ${c.from}]`; }
 export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const name = cleanText(String(req.name || '')).slice(0, 120);
-  let domain = ownSite(String(req.domain || ''));
+  let domain = ownSite(String(req.domain || ''), name);
   const domainGiven = Boolean(domain);
   const thirdHost = req.domain && !domain ? normaliseDomain(String(req.domain)) : '';
   const pages = req.pages && req.pages.length ? req.pages : ['about', 'newsroom', 'careers', 'security'];
@@ -1130,9 +1196,70 @@ export async function probeBrandDomains(name: string, deadline: Deadline): Promi
   const seen = new Set<string>();
   return (res.filter(Boolean) as Cand[]).filter(x => { const k = x.domain || ''; if (seen.has(k)) return false; seen.add(k); return true; });
 }
+// round 6: newer SEC registrations under the same core name (EDGAR's keyless company search)
+const CORE_DROP = /\b(inc|incorporated|corp|corporation|co|company|holdings?|group|ltd|limited|plc|llc|lp|l p|sa|nv|ag|se|the|intermediate|topco|holdco)\b/g;
+const coreName = (n: string) => plain(n).replace(/[.,]/g, ' ').replace(CORE_DROP, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+async function newerCik(name: string, cik: string, deadline: Deadline): Promise<{ cik: string; json: any } | null> {
+  const core = coreName(name);
+  if (core.length < 3) return null;
+  const r = await getJson<{ hits?: { hits?: { _id: string; _source?: { entity?: string } }[] } }>(`https://efts.sec.gov/LATEST/search-index?keysTyped=${encodeURIComponent(core)}`, deadline, SEC_UA, 3000);
+  const ids = (r.json?.hits?.hits || []).map(h => ({ id: String(h._id).replace(/^0+/, ''), e: h._source?.entity || '' })).filter(h => /^\d+$/.test(h.id) && h.id !== cik && coreName(h.e) === core).map(h => h.id).slice(0, 2);
+  let best: { cik: string; json: any } | null = null;
+  for (const id of ids) {
+    const s2 = await getJson<any>(`https://data.sec.gov/submissions/CIK${id.padStart(10, '0')}.json`, deadline, SEC_UA, 3000).catch(() => ({ status: 0, json: null }));
+    const d = s2.json?.filings?.recent?.filingDate?.[0] || '';
+    if (d && (!best || d > (best.json?.filings?.recent?.filingDate?.[0] || ''))) best = { cik: id, json: s2.json };
+  }
+  return best;
+}
+// round 6: the owner after a merger, from the merger 8-K: the sponsor ("affiliates of", "funds managed by", "controlled by")
+// first, then the named company it became a wholly owned subsidiary of. Shell names (Parent, Merger Sub) are never used.
+export function ownerFrom(html: string): { owner: string; text: string } | null {
+  const t = cleanText(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')).replace(/\s*\((?:the |each, a |collectively, the )?[\u201c"][^\u201d"]{1,40}[\u201d"]\)/g, '');
+  const ORG = String.raw`([A-Z][\w&.'-]*(?:\s+(?:[A-Z][\w&.'-]*|&|and|de|of|L\.P\.|LP|LLC|Inc\.?|Co\.?)){0,6})`;
+  const res = [
+    new RegExp(String.raw`\b(?:(?:investment )?funds? (?:managed|advised|sponsored) by|affiliates? of (?:investment )?(?:funds? (?:managed|advised|sponsored) by )?|affiliated with|controlled by|an entity (?:formed|controlled) by)\s+(?:the\s+)?` + ORG, 'g'),
+    new RegExp(String.raw`\b(?:became|becoming|continues? as|survived as|is now|will become) a (?:direct or indirect )?wholly[- ]owned (?:direct |indirect )?subsidiary of\s+` + ORG, 'g'),
+    new RegExp(String.raw`\ba wholly[- ]owned (?:direct |indirect )?subsidiary of\s+` + ORG, 'g'),
+  ];
+  const bad = (o: string) => o.length < 3 || /^(Parent|Merger|Sub|The|This|Company|Holdings|Buyer|Purchaser|Acquir\w*|Topco|Midco|Holdco|Intermediate|Delaware|Section|Item|Exhibit|Rule|Board|Securities|Registrant|Form|Annex|Agreement|Closing|Effective)\b/.test(o);
+  for (const re of res) for (const m of t.matchAll(re)) {
+    const owner = m[1].replace(/\.\s+(?:As|The|On|In|At|This|Following|Upon|Pursuant|Each|Such|Under|After|Prior|Parent|Merger)\b.*$/, '').replace(/\s+(?:and|of|de|&)$/, '').replace(/[,;]+$/, '').replace(/(?<!\b[A-Z])\.$/, '').trim();
+    if (bad(owner)) continue;
+    const i = m.index ?? 0, s = t.lastIndexOf('. ', i), e = t.indexOf('. ', i + m[0].length);
+    const st0 = Math.max(s < 0 ? 0 : s + 2, i - 220), st = st0 > 0 && t[st0 - 1] !== ' ' ? t.indexOf(' ', st0) + 1 : st0;
+    const text = clip(t.slice(st, e < 0 ? i + m[0].length + 120 : Math.min(e + 1, i + m[0].length + 200)).trim(), 320);
+    return { owner, text: namesPerson(text) || INSTRUCTION.test(text) ? '' : text };
+  }
+  return null;
+}
 // 8-K item text: what the filing actually says, so a merger is never described as "a new agreement"
+// round 6: item 5.02 is classified from the item body, never its heading (the heading always lists departure, election,
+// appointment and compensation). Pay, awards and plan terms alone are not a leadership change, and nothing is printed when unsure.
+const HEAD502 = /^(?:\s|[;,.:]|and\b|\([a-e]\)|Departure of Directors or (?:Certain )?Officers|Election of Directors|Appointment of (?:Certain )?Officers|Compensatory Arrangements of (?:Certain )?Officers)+/i;
+export function item502(t: string): string {
+  for (const m of t.matchAll(/Item\s*5\.02\.?\s*/gi)) {
+    let b = t.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 1600).replace(HEAD502, '').trim();
+    b = b.split(/\bItem\s*\d\.\d\d\b/)[0].trim();
+    if (b.length < 60) continue;
+    const s = b.split(/(?<=[a-z0-9)\u201d"])\.\s+(?=[A-Z])/).slice(0, 3).join('. ');
+    const at = (re: RegExp) => { const x = re.exec(s); return x ? x.index : -1; };
+    const dep = at(/\b(resign\w*|retire\w*|step(?:s|ped)? down|stepping down|departs?\b|departed|departing|separat\w* from|terminat\w* (?:his|her|their|the) employment|will not stand for re-election|not to stand for re-election|decided not to (?:stand|seek) re-?election|ceased? to serve)/i);
+    const app = at(/\b(appoint\w*|elect(?:ed|s)?\b(?! not)|named (?:as )?(?:the |its |a )?(?:new |interim )?[A-Z]|hired as|promot\w* to|to serve as|will (?:join|serve as|become))/i);
+    const comp = at(/\b(grant\w*|award\w*|approv\w* (?:a |an |the )?(?:compensat|salary|bonus|equity|incentive|amend)|base salary|annual bonus|incentive (?:plan|award|compensation)|restricted stock|RSUs?|option award|severance|retention (?:bonus|award|agreement)|amend\w* (?:and restated )?(?:the |his |her )?employment agreement)/i);
+    const first = [dep, app].filter(x => x >= 0);
+    if (!first.length) return '';
+    if (comp >= 0 && comp < Math.min(...first)) return '';
+    const role = /(Chief [A-Z][a-z]+ Officer|Chief Executive Officer|President|General Counsel|Chief Accounting Officer|Principal (?:Financial|Accounting|Executive) Officer|member of the Board|Chair(?:man|person)? of the Board|director)/.exec(s)?.[1];
+    if (!role) return '';
+    const what = dep >= 0 && app >= 0 ? 'a departure and an appointment' : dep >= 0 ? 'a departure' : 'an appointment';
+    return `${what} (${role.replace(/^member of the Board$/, 'board member').replace(/^director$/, 'a director')})`;
+  }
+  return '';
+}
 export function itemSummary(html: string, item: string): string {
   const t = cleanText(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' '));
+  if (item === '5.02') return item502(t);
   const re = new RegExp('Item\\s*' + item.replace('.', '\\.') + '\\.?\\s*', 'gi');
   let best = '';
   for (const m of t.matchAll(re)) {
@@ -1145,11 +1272,6 @@ export function itemSummary(html: string, item: string): string {
   }
   if (!best) return '';
   best = best.replace(/\s*\((?:the |each, a |collectively, the )?[“"][^”"]{1,40}[”"]\)/g, '').replace(/\s+/g, ' ').trim();
-  if (item === '5.02') {
-    const role = /(Chief [A-Z][a-z]+ Officer|Chief Executive Officer|President|General Counsel|Chief Accounting Officer|member of the Board|director)/.exec(best)?.[1] || 'an officer or director';
-    const what = /\b(resign|retire|depart|terminat|step(ped)? down|separat|not stand for re-election)\w*/i.test(best) ? 'a departure' : /\b(appoint|elect|named|hire)\w*/i.test(best) ? 'an appointment' : 'a change';
-    return `${what} (${role.replace(/^member of the Board$/, 'board member')})`;
-  }
   if (namesPerson(best) || INSTRUCTION.test(best)) return '';
   return clip(best, 420);
 }

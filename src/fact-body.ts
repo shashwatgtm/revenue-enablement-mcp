@@ -2,7 +2,7 @@
 // the cited facts into the answer itself. Each plan line, question, trap and email is built on one numbered fact
 // (shown as [F1], [F2] ...) or it is left out. Inputs the user typed are used only to size, date or address the answer.
 // Fetched text is untrusted: it is escaped with q() and shown only inside quotation marks.
-import { dayOf, SEC_8K_ITEMS, candLine, type LookupResult, type JobsRead } from './lookup.ts';
+import { dayOf, SEC_8K_ITEMS, candLine, COUNTRY_ISO, plain, type LookupResult, type JobsRead } from './lookup.ts';
 import { profileFor, resells, firstMetric, type Profile } from './profiles.ts';
 import { q, link, parseMoney, pct, nextFye } from './evidence.ts';
 import { clip } from './lookup.ts';
@@ -23,7 +23,7 @@ export type Kind =
   | 'f_leader' | 'f_restructure' | 'f_acq' | 'f_agreement' | 'f_cyber' | 'f_results' | 'quarterly' | 'annual_report'
   | 'revenue' | 'opinc' | 'sga' | 'fye' | 'employees' | 'wd_revenue' | 'industry' | 'hq' | 'country' | 'founded' | 'parent'
   | 'subsidiaries' | 'listing' | 'stale' | 'legal' | 'sec_reg' | 'pricing' | 'noprice' | 'certs' | 'security_page' | 'jobs'
-  | 'customers_claim' | 'priority' | 'product' | 'github' | 'register' | 'f_credit' | 'f_buyback' | 'f_other';
+  | 'customers_claim' | 'priority' | 'product' | 'github' | 'register' | 'f_credit' | 'f_buyback' | 'f_other' | 'calendar';
 export interface F { n: number; kind: Kind; text: string; short: string; date: string; when: string; cite: string; age: number; val?: number; extra?: string; data?: unknown; }
 
 const money = (n: number) => { const a = Math.abs(n); const sgn = n < 0 ? '-' : ''; return a >= 1e9 ? `${sgn}$${(a / 1e9).toFixed(2)} billion` : a >= 1e6 ? `${sgn}$${(a / 1e6).toFixed(1)} million` : `${sgn}$${Math.round(a).toLocaleString('en-US')}`; };
@@ -64,7 +64,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
   // 1. dated announcements: the company's own feed and newsroom page, newest first, inside 365 days
   const items = [
     ...r.news.map(n => ({ title: n.title, date: n.date, url: n.url, from: 'its own news feed' })),
-    ...r.pages.flatMap(p => p.dated_items.map(d => ({ title: d.text, date: /^\d{4}-\d\d-\d\d$/.test(d.date) ? d.date : '', url: p.url, from: 'its own newsroom page' }))),
+    ...r.pages.flatMap(p => p.dated_items.map(d => ({ title: d.text, date: /^\d{4}-\d\d-\d\d$/.test(d.date) ? d.date : '', url: p.url, from: p.kind === 'investors' ? 'its own investor relations page' : 'its own newsroom page' }))),
   ].filter(x => x.date && ageOf(x.date) <= 365 && ageOf(x.date) >= -1 && latinOk(x.title)).sort((a, b) => b.date.localeCompare(a.date));
   const seen = new Set<string>();
   for (const it of items) {
@@ -72,8 +72,14 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     if (seen.has(key)) continue;
     seen.add(key);
     const kind = (NEWS_KINDS.find(([, re]) => re.test(it.title))?.[0] || 'news') as Kind;
-    add({ kind, text: `${it.from === 'its own news feed' ? `${L}'s news feed` : `${L}'s newsroom page`} lists "${q(it.title)}", dated ${it.date}`, short: `"${q(headline(it.title, kind))}"`, date: it.date, when: `announced ${it.date}`, cite: link(it.url), age: ageOf(it.date) });
+    add({ kind, text: `${it.from === 'its own news feed' ? `${L}'s news feed` : it.from === 'its own investor relations page' ? `${L}'s investor relations page` : `${L}'s newsroom page`} lists "${q(it.title)}", dated ${it.date}`, short: `"${q(headline(it.title, kind))}"`, date: it.date, when: `announced ${it.date}`, cite: link(it.url), age: ageOf(it.date) });
     if (seen.size >= 5) break;
+  }
+  // 1a. round 6: the owner after a take-private, from the merger 8-K filed around the end of the SEC registration
+  const secOwner = r.facts.find(x => x.field === 'Owner after deregistration');
+  if (secOwner) {
+    const qt = r.facts.find(x => x.field === 'Owner after deregistration, filing text');
+    add({ kind: 'parent', text: `After its SEC registration ended, the merger 8-K filed ${secOwner.as_of} names the owner as ${q(secOwner.value)}${qt ? `: "${q(qt.value)}"` : ''}`, short: q(secOwner.value), date: secOwner.as_of || '', when: `8-K filed ${secOwner.as_of}`, cite: link(secOwner.source_url), age: ageOf(secOwner.as_of || '') });
   }
   // 1b. ownership the company states itself (home, about and news pages, and its own news titles). Round 5: the company
   // must be the one owned (never the buyer of another company), and when more than one owner is named the newest wins.
@@ -111,7 +117,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     // newest first: a dated news item, then the latest year named in the sentence, then the later line on the page
     const yr = (f: typeof found[number]) => f.x.news ? Number(f.x.date.slice(0, 4)) || f.year : f.year;
     found.sort((a, b) => yr(b) - yr(a) || (b.x.news ? b.x.date : '').localeCompare(a.x.news ? a.x.date : '') || b.x.k - a.x.k);
-    const top = found[0];
+    const top = secOwner ? undefined : found[0];
     if (top) {
       const older = found.find(f => f.owner.toLowerCase() !== top.owner.toLowerCase());
       add({ kind: 'parent', text: `${top.x.from} says "${q(clip(top.x.t, 220))}"${older ? ` (it also names ${q(older.owner)}${yr(older) < yr(top) ? ', in an older line; the newer owner is used' : ''})` : ''}`, short: q(top.owner), date: top.x.date, when: top.x.when, cite: link(top.x.url), age: ageOf(top.x.date) });
@@ -151,7 +157,8 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     const ks = f.items.split(',').filter(i => ITEM_KIND[i]);
     if (!ks.length) continue;
     const sm = f.summary || '';
-    const i = ks.find(x => !['2.02', '8.01'].includes(x)) || (sm ? ks.find(x => x === '8.01') : undefined) || ks[0];
+    let i = f.summaryItem && sm && ks.includes(f.summaryItem) ? f.summaryItem : (ks.find(x => !['2.02', '8.01'].includes(x)) || (sm ? ks.find(x => x === '8.01') : undefined) || ks[0]);
+    if (!sm && i !== '2.02') { if (ks.includes('2.02')) i = '2.02'; else continue; }
     let kind = ITEM_KIND[i];
     if (sm && i !== '5.02' && /plan of merger|merger agreement|agreed to acquire|to acquire|acquisition of/i.test(sm)) kind = 'f_acq';
     else if (sm && /credit (agreement|facility)|revolving|term loan/i.test(sm)) kind = 'f_credit';
@@ -164,7 +171,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     else if (kind === 'f_restructure') { const pc = /approximately (\d+(?:\.\d+)?)%/.exec(sm)?.[1]; short = `the reorganisation filed ${f.date}${pc ? ` (about ${pc}% of the workforce)` : ''}`; }
     else if (kind === 'f_credit') { const amt = /\$([\d.,]+\s?(?:billion|million))/.exec(sm)?.[1]; short = `${amt ? `a $${amt} ` : 'a new '}credit facility (${f.date})`; }
     else if (kind === 'f_buyback') { const amt = /\$([\d.,]+\s?(?:billion|million))/.exec(sm)?.[1]; short = `a share repurchase authorisation${amt ? ` of up to $${amt}` : ''} (${f.date})`; }
-    else if (kind === 'f_leader' && sm) short = `${sm} filed ${f.date}`;
+    else if (kind === 'f_leader' && sm) short = `the 8-K of ${f.date} reporting ${sm}`;
     const body = sm ? (i === '5.02' ? `reports ${sm}` : `says: "${q(sm)}"`) : `reports item ${i}, ${SEC_8K_ITEMS[i]}`;
     add({ kind, text: `An 8-K filed on ${f.date} (item ${i}, ${SEC_8K_ITEMS[i]}) ${body}`, short, date: f.date, when: `8-K filed ${f.date}`, cite: link(f.url), age: ageOf(f.date), extra: sm });
   }
@@ -194,7 +201,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     else if (f.field === 'Country') add({ ...base, kind: 'country', text: `Country: ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Headquarters')) add({ ...base, kind: 'hq', text: `Headquarters: ${q(f.value)}`, short: q(f.value) });
     else if (f.field === 'Founded') add({ ...base, kind: 'founded', text: `Founded: ${q(f.value)}`, short: q(f.value) });
-    else if (f.field.startsWith('Parent')) add({ ...base, kind: 'parent', text: `Parent organisation: ${q(f.value)}`, short: q(f.value) });
+    else if (f.field.startsWith('Parent') && !out.some(o => o.kind === 'parent')) add({ ...base, kind: 'parent', text: `Parent organisation: ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Subsidiaries')) add({ ...base, kind: 'subsidiaries', text: `Units listed as subsidiaries: ${q(f.value)}`, short: q(f.value.replace(/^\d+\+?: /, '').split(', ').slice(0, 3).join(', ')), extra: f.value.replace(/^\d+\+?: /, '') });
     else if (f.field.startsWith('Stock exchange') && !out.some(o => o.kind === 'stale')) add({ ...base, kind: 'listing', text: /\botc\b|over.the.counter|pink sheets/i.test(f.value) ? `Quoted over the counter on ${q(f.value)} (usually a secondary quotation; check the primary listing)` : `Listed on ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Employees')) add({ ...base, kind: 'employees', text: `Employees: ${q(f.value)}${base.age > 730 ? ' (more than two years old, so it may be out of date)' : ''}`, short: `${q(f.value.split(' as of')[0])} employees`, val: parseMoney(f.value.split(' as of')[0]) ?? undefined });
@@ -216,6 +223,15 @@ export function buildFacts(r: LookupResult, label: string): F[] {
   if (certPage) add({ kind: 'certs', text: `Its pages name ${certs.map(q).join(', ')}`, short: certs.slice(0, 3).map(q).join(', '), date: dayOf(certPage.fetched_at), when: read(certPage), cite: link(certPage.url), age: 0, extra: certs.join(', ') });
   const sp = r.pages.find(p => p.kind === 'security');
   if (sp) add({ kind: 'security_page', text: `It publishes a security or trust page${sp.title ? ` titled "${q(sp.title)}"` : ''}`, short: 'its trust page', date: dayOf(sp.fetched_at), when: read(sp), cite: link(sp.url), age: 0 });
+  const lp = r.pages.find(p => p.listing?.length);
+  if (lp && !out.some(o => o.kind === 'stale')) {
+    const l0 = lp.listing![0];
+    const nm = lp.kind === 'investors' ? 'investor relations' : lp.kind;
+    const ex = `${q(l0.exchange)}${l0.ticker ? ` (${q(l0.ticker)})` : ''}`;
+    if (!out.some(o => o.kind === 'listing' && o.text.toLowerCase().includes(l0.exchange.toLowerCase()))) add({ kind: 'listing', text: l0.text ? `Its ${nm} page says "${q(l0.text)}"` : `Its ${nm} page names its listing: ${ex}`, short: ex, date: dayOf(lp.fetched_at), when: read(lp), cite: link(lp.url), age: 0 });
+  }
+  const calp = r.pages.find(p => p.calendar?.length);
+  if (calp) { const c0 = calp.calendar![0]; add({ kind: 'calendar', text: `Its investor relations page lists "${q(c0.text)}", dated ${c0.date}`, short: `"${q(words(c0.text, 10))}" on ${c0.date}`, date: c0.date, when: read(calp), cite: link(calp.url), age: 0, extra: c0.date }); }
   const cp = r.jobs ? undefined : r.pages.find(p => p.kind === 'careers' && p.job_links > 0);
   if (cp) add({ kind: 'jobs', text: `Its careers page links to ${cp.job_links} job postings on the day it was read`, short: `${cp.job_links} open job postings`, date: dayOf(cp.fetched_at), when: read(cp), cite: link(cp.url), age: 0, val: cp.job_links });
   const blocks = r.pages.flatMap(p => [p.description, ...p.blocks].filter(b => b && latinOk(b)).map(b => ({ b, p })));
@@ -317,6 +333,7 @@ export function readFact(f: F, c: Ctx): Read | null {
       const newsy = NEWSY.includes(f.kind);
       if (topic) return base(newsy ? 5 : 3, f.kind === 'award' ? 'recognition' : f.kind === 'customers_claim' ? 'customer base' : newsy ? 'recent news' : 'its own positioning', newsy ? `${f.short} (${dt})` : `the line on its site, ${f.short}`, '', `Open on their own words and ask: "${topic.q}"`, '', '', f.kind === 'customers_claim' ? 'your customer base' : 'what you said about your direction', f.kind === 'award' ? 'Decision criteria' : 'Identify pain');
       if ((f.kind === 'product' || f.kind === 'priority') && P.overlap.test(`${f.text} ${f.extra || ''}`)) return { f, w: 6, theme: 'their own products overlap', what: `the line on its site, ${f.short}`, so: P.overlapNote, act: 'Ask early whether they would build, resell or buy, and price for the answer.', q: `Your site says ${f.short}. Would you build this yourselves, offer it to your customers, or buy it for your own team?`, mail: '', subj: 'build, resell or buy', slot: 'Competition', risk: 'They may build or already sell something close; confirm build, resell or buy before pricing.' };
+      if (f.kind === 'results') return base(4, 'results reported', `${f.short} (${dt})`, `results usually reset priorities for the next period, so tie ${P.nounA || P.noun} to what the results statement stresses`, `Read the ${dt} results statement and quote the line that touches ${P.area} in your first note.`, `Your results update of ${dt} is out. Which of the priorities in it does ${P.area} have to support?`, `your results update of ${dt} is out, and results usually reset priorities for the next period`, 'your results update', 'Identify pain');
       return null;
     }
     default: return null;
@@ -373,6 +390,24 @@ function fitCheck(r: LookupResult, fs: F[], c: Ctx, who: string): string[] {
 }
 const INTERNAL = /\b(the board names no team|buying function|not a need for what you sell|MISSING|this seller|the seller|the record shows|cited fact|playbook|an assumption|the tool|looked up|F\d+\b)/i;
 // an email speaks to the reader: "its controls" and "they are hiring" become "your controls" and "you are hiring"
+// round 6: an email or call opens with a sentence, never a field label or a raw fact line
+const openLine = (x: Read, L: string): string => {
+  const f = x.f, k = f.kind;
+  if (k === 'parent') return `I understand ${L} is part of ${f.short}.`;
+  if (k === 'stale') return `I read that ${L}'s SEC registration has ended${f.date ? ` (${f.date})` : ''}.`;
+  if (k === 'listing') return `I understand ${L} is listed on ${f.short}.`;
+  if (k === 'sec_reg') return `I read ${L}'s SEC filings.`;
+  if (k === 'quarterly') return `I read ${L}'s quarterly report filed on ${f.date}.`;
+  if (k === 'certs') return `Your pages name ${f.short}.`;
+  if (k === 'github') return `I looked at ${L}'s public GitHub work (${f.short}).`;
+  if (k === 'calendar') return `I saw that ${L}'s investor relations page lists ${f.short}.`;
+  if (NEWSY.includes(k) && f.date) return `I saw ${L}'s announcement ${f.short}, dated ${f.date}.`;
+  if (k === 'product' || k === 'priority' || k === 'customers_claim') return `Your site says ${f.short}.`;
+  if (k.startsWith('f_')) return `I read about ${f.short}.`;
+  const w = trimDot(x.what);
+  if (/^[A-Z][^:"]{1,40}:\s/.test(w) || /^the line on/i.test(w) || /^(Its|Their) /.test(w)) return `I read about ${L}'s ${x.theme}.`;
+  return `I read about ${you(low(w))}.`;
+};
 const you = (t: string) => t.replace(/\bthey are\b/gi, 'you are').replace(/\bthey're\b/gi, "you're").replace(/\bthey have\b/gi, 'you have').replace(/\btheir\b/gi, 'your').replace(/\bits\b/g, 'your').replace(/\bthey\b/gi, 'you').replace(/\bthem\b/gi, 'you');
 function bottomLine(reads0: Read[], c: Ctx): string {
   // round 5: a hiring count with no team in the seller's function never leads while another fact exists
@@ -481,8 +516,40 @@ function trapFor(f: F, c: Ctx): [string, string] | null {
   }
 }
 
+// round 6: Wikidata's country and headquarters are checked against the seller's own words and the website address; on a
+// mismatch both are shown, since Wikidata can carry a subsidiary's or a licence country
+const ISO_NAME: Record<string, string> = {};
+for (const [n, c] of Object.entries(COUNTRY_ISO)) if (!ISO_NAME[c]) ISO_NAME[c] = n.replace(/\b[a-z]/g, ch => ch.toUpperCase());
+const PLACE: Record<string, string> = { american: 'US', indian: 'IN', british: 'GB', german: 'DE', french: 'FR', singaporean: 'SG', emirati: 'AE', saudi: 'SA', australian: 'AU', canadian: 'CA', japanese: 'JP', dutch: 'NL', swedish: 'SE', swiss: 'CH', spanish: 'ES', italian: 'IT', irish: 'IE', israeli: 'IL', indonesian: 'ID', malaysian: 'MY', filipino: 'PH', vietnamese: 'VN', thai: 'TH', brazilian: 'BR', mexican: 'MX', 'south african': 'ZA', nigerian: 'NG', kenyan: 'KE', egyptian: 'EG', qatari: 'QA', danish: 'DK', norwegian: 'NO', finnish: 'FI', belgian: 'BE', austrian: 'AT', korean: 'KR', chinese: 'CN', dubai: 'AE', 'abu dhabi': 'AE', london: 'GB', bengaluru: 'IN', bangalore: 'IN', mumbai: 'IN', delhi: 'IN', gurugram: 'IN', gurgaon: 'IN', hyderabad: 'IN', chennai: 'IN', pune: 'IN', riyadh: 'SA', lagos: 'NG', nairobi: 'KE', cairo: 'EG', sydney: 'AU', melbourne: 'AU', toronto: 'CA', paris: 'FR', berlin: 'DE', munich: 'DE', amsterdam: 'NL', stockholm: 'SE', zurich: 'CH', madrid: 'ES', dublin: 'IE', jakarta: 'ID', 'kuala lumpur': 'MY', manila: 'PH', bangkok: 'TH', 'sao paulo': 'BR', johannesburg: 'ZA', 'cape town': 'ZA', 'tel aviv': 'IL', tokyo: 'JP', seoul: 'KR', 'san francisco': 'US', 'new york': 'US', 'salt lake city': 'US' };
+function countriesIn(t: string): Set<string> {
+  const out = new Set<string>();
+  const s = plain(t);
+  for (const [n, c] of [...Object.entries(COUNTRY_ISO), ...Object.entries(PLACE)]) if (new RegExp(`\\b${n}\\b`).test(s)) out.add(c);
+  for (const m of t.matchAll(/\b(USA|US|UK|UAE|KSA)\b|U\.S\./g)) out.add(({ USA: 'US', US: 'US', UK: 'GB', UAE: 'AE', KSA: 'SA' } as Record<string, string>)[m[1] || 'US'] || 'US');
+  return out;
+}
+function countryCheck(fs: F[], args: A, r: LookupResult): void {
+  const said = countriesIn(Object.entries(args).filter(([k, v]) => typeof v === 'string' && k !== 'your_solution' && String(v).length >= 25).map(([, v]) => String(v)).join(' '));
+  let host = '';
+  try { host = new URL(r.pages.find(p => p.kind === 'home')?.url || ('https://' + (r.query.domain || 'none.invalid'))).hostname; } catch { /* no site */ }
+  const tld = /\.([a-z]{2})$/.exec(host)?.[1] || '';
+  const site = tld && !['io', 'ai', 'co', 'me', 'tv', 'gg', 'ly', 'to', 'fm', 'cc', 'ws', 'so', 'sh', 'ac', 'is'].includes(tld) ? (tld === 'uk' ? 'GB' : tld.toUpperCase()) : '';
+  const siteC = site && ISO_NAME[site] ? site : '';
+  for (const f of fs.filter(x => x.kind === 'country' || x.kind === 'hq')) {
+    const own = [...countriesIn(f.text.replace(/^(Country|Headquarters):\s*/, ''))];
+    if (!own.length) continue;
+    const parts: string[] = [];
+    if (said.size && !own.some(c => said.has(c))) parts.push(`your notes, which name ${[...said].map(c => ISO_NAME[c] || c).join(' and ')}`);
+    if (siteC && !own.includes(siteC)) parts.push(`its website address (.${tld}), which points to ${ISO_NAME[siteC]}`);
+    if (!parts.length) continue;
+    f.text = `${f.text} (Wikidata). This differs from ${parts.join(' and from ')}; Wikidata may be naming a subsidiary's or a licence country, so confirm which entity you are selling to`;
+    f.short = `${f.short} (unconfirmed)`;
+  }
+}
+
 export function factAnswer(tool: string, args: A, r: LookupResult, label: string, r2?: LookupResult, label2?: string): Answer {
   const fs = buildFacts(r, label);
+  countryCheck(fs, args, r);
   const f2 = r2 && label2 ? buildFacts(r2, label2) : undefined;
   const sol = shortSol(args.your_solution);
   const P = profileFor(String(args.your_solution || ''));
@@ -495,7 +562,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
   switch (tool) {
     case 'account_plan_builder': {
       out.push(...head(`Account plan: ${L}`, r, fs, c, label), amb ? `**Bottom line:** "${q(r.query.name)}" matches more than one company, so this plan is written to hold for any of them; the section "Which ${q(r.query.name)}?" shows what changes for each.` : bottomLine(reads, c), '');
-      const who = pick(fs, 'parent', 'industry', 'hq', 'country', 'founded', 'legal', 'register', 'listing', 'sec_reg', 'employees', 'revenue', 'wd_revenue', 'stale', 'subsidiaries').slice(0, 7);
+      const who = pick(fs, 'parent', 'industry', 'hq', 'country', 'founded', 'legal', 'register', 'listing', 'calendar', 'sec_reg', 'employees', 'revenue', 'wd_revenue', 'stale', 'subsidiaries').slice(0, 7);
       const says = pick(fs, 'product', 'priority', 'customers_claim').slice(0, 2);
       out.push('## 1. Business context', '');
       if (who.length) out.push(...who.map(f => `- ${f.text} ${R(f)}`));
@@ -521,7 +588,9 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
         '', '**Days 31 to 60: prove value on their own data**', ...(reads[2] ? [`- Because of ${reads[2].theme} ${R(reads[2].f)}: ${reads[2].act}`] : []), `- Propose the first proof: ${P.pilot}.${jobsR && /including/.test(jobsR.theme) ? ` Run it with ${jobsR.subj} ${R(jobsR.f)}: a growing team has the least fixed process.` : ''}`, '- Agree the success measure and the decision date in writing before the proof starts.', `- Meet the technical evaluator early: ${P.roles.find(x => x.heart === 'T')?.win || 'bring the integration and security pack'}.`,
         '', '**Days 61 to 90: build the case and the path to signature**', ...(reads.find(x => x.risk) ? [`- Clear the risk the record shows before the readout: ${reads.find(x => x.risk)!.risk} ${R(reads.find(x => x.risk)!.f)}`] : []), `- Turn the proof into a business case in the buyer's numbers (${P.metrics.split(',').slice(0, 2).map(s => s.trim()).join(' and ')}).`);
       if (fye) out.push(`- Budget timing: the fiscal year ends ${fye.extra}; get the case into next year's plan ${Number(fye.val) <= 90 ? 'this month, the year end is close' : 'before the budget round'} ${R(fye)}.`);
-      else out.push("- Budget timing: MISSING (no fiscal year end in public records); ask when next year's budget is set.");
+      else if (one(fs, 'calendar')) { const cf = one(fs, 'calendar')!; out.push(`- Budget timing: the fiscal year end was not in the sources read; its investor relations page lists ${cf.short} ${R(cf)}. Ask whether next year's budget is set before or after that date.`); }
+      else if (one(fs, 'listing')) { const lf = one(fs, 'listing')!; out.push(`- Budget timing: the fiscal year end was not in the sources read; it is a listed company (${lf.short}) ${R(lf)}, so its annual report states the year end. Ask when next year's budget is set.`); }
+      else out.push("- Budget timing: MISSING (no fiscal year end in the sources read); ask when next year's budget is set.");
       if (legal) out.push(`- Paper process: start vendor onboarding with ${legal.short} now ${R(legal)}.`);
       if (cert) out.push(`- Security review: send evidence mapped to ${cert.short} before it is asked for ${R(cert)}.`);
       out.push(`- Book the economic buyer readout: ${P.roles[0].win}.`);
@@ -536,7 +605,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
       const N = Math.max(5, Math.min(20, Math.round(Number(args.num_questions)) || 12));
       out.push(...head(`Discovery questions for ${L} (${N} questions)`, r, fs, c, label));
       const factQs = reads.slice(0, Math.min(6, N - 4));
-      if (factQs[0]) out.push(`**Open the call with:** "Before we start, I read about ${low(trimDot(factQs[0].what))}. ${cap(trimDot(factQs[0].mail || factQs[0].so))}. Is that how you see it?" ${R(factQs[0].f)}`, '');
+      if (factQs[0]) out.push(`**Open the call with:** "Before we start, ${((o: string) => o.startsWith('I ') ? o : low(o))(openLine(factQs[0], L))} ${cap(trimDot(factQs[0].mail || factQs[0].so))}. Is that how you see it?" ${R(factQs[0].f)}`, '');
       let n = 0;
       if (factQs.length) { out.push(`## Tied to what is happening at ${L} now`, ''); for (const x of factQs) out.push(`${++n}. "${x.q}" ${R(x.f)} (MEDDPICC: ${x.slot}). Why ask: ${trimDot(x.so)}. Listen for: ${LISTEN[x.slot] || 'specifics'}.`); out.push(''); }
       const extra: [string, string][] = [['When did this last go wrong badly enough that someone senior asked about it?', 'Identify pain'], ['If this were solved, which project or target would get the time or budget back?', 'Implicate pain'], ['Is money for this already set aside, or would it come from another budget line, and when does that budget reset?', 'Economic buyer'], ['Which systems would this have to connect to, and who owns each of them?', 'Decision criteria'], ['What would make you stop a pilot early?', 'Decision criteria'], ['Have you tried to fix this before, and what happened?', 'Competition'], ['Who would run this day to day, and how much of their time can they give it?', 'Champion'], ['What has to be true by the end of this quarter for this to count as on track?', 'Metrics'], ['Who could block this late, and what would they need to see first?', 'Decision process'], ['How long did the last purchase like this take, from first call to signature?', 'Paper process']];
@@ -569,7 +638,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
         if (x) {
           const pitch = [`That is where ${sol} helps: ${P.outcome}.`, `A first step that keeps the risk low: ${P.pilot}.`, `Teams in that position usually start by measuring ${firstMetric(P.metrics)}; that is the number ${sol} is judged on.`, `The question I would ask first is: "${P.questions[0][0].replace(/\{L\}/g, L)}"`];
           const line2 = c.resell ? (i === 0 ? `For a firm that delivers this to its own clients, ${sol} is built to sit inside your offer.` : pitch[i % pitch.length]) : pitch[i % pitch.length];
-          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', x.f.kind === 'jobs' ? `${cap(trimDot(x.mail))}.` : `I read about ${you(low(trimDot(x.what)))}. ${cap(trimDot(x.mail))}.`, '', `${cap(you(trimDot(x.so)))}. ${line2}`, '', ctas[i], '', 'Best regards,', '');
+          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', x.f.kind === 'jobs' ? `${cap(trimDot(x.mail))}.` : `${openLine(x, L)}${x.mail ? ` ${cap(trimDot(x.mail))}.` : ''}`, '', `${cap(you(trimDot(x.so)))}. ${line2}`, '', ctas[i], '', 'Best regards,', '');
         } else {
           const fb = fallback[(i - pool.length) % fallback.length];
           out.push(`### Email ${i + 1} (day ${days[i]}), built on the role because no further company fact was found`, `Subject: ${fb.subj}`, '', 'Hello,', '', fb.body, '', ctas[i], '', 'Best regards,', '');

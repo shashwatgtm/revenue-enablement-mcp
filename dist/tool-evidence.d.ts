@@ -20,6 +20,7 @@ export declare function lookupFor(name: string, args: Record<string, unknown>): 
     label: string;
     r2?: LookupResult;
     label2?: string;
+    noRival?: boolean;
 } | null>;
 export declare function heartCompetitor(r: LookupResult, label: string): string;
 type A = Record<string, unknown>;

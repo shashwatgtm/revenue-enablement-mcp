@@ -3610,7 +3610,7 @@ function executeDemoScriptBuilder(args: Record<string, unknown>): string {
 // =============================================================================
 
 export const SERVER_NAME = 'revenue-enablement-mcp';
-export const SERVER_VERSION = '1.5.0';
+export const SERVER_VERSION = '1.6.0';
 
 const ISO_NAMES: Record<string, string> = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
 function isoCountry(code: string | undefined): string | undefined { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
@@ -3783,6 +3783,8 @@ export function createServer(): Server {
     const capHit = { n: 0 };
     let typed = joinAbbreviations(cleanDeep(capDeep(request.params.arguments, capHit))) as Record<string, unknown> | undefined;
     const capNote = capHit.n ? `${capHit.n} input${capHit.n === 1 ? ' was' : 's were'} longer than ${MAX_INPUT_CHARS.toLocaleString('en-US')} characters and ${capHit.n === 1 ? 'was' : 'were'} cut to that length.\n\n` : '';
+    // Round 4: "none" as the pricing guide's competitor is an answer (no rival named), not a missing value
+    if (request.params.name === 'pricing_negotiation_guide' && typed && typeof typed.competitor === 'string' && /^\s*(none|no(ne)?|n\/?a|nobody|no (named )?(competitor|rival|vendor)s?|status quo|do nothing)\s*\.?\s*$/i.test(typed.competitor)) typed = { ...typed, competitor: 'no named competitor' };
     const inputEvidence = guardInputs(typed, tools[request.params.name as keyof typeof tools]?.inputSchema);
     typed = inputEvidence.args as typeof typed;
     const problem = checkRequiredInputs(request.params.name, typed);
@@ -3806,7 +3808,7 @@ export function createServer(): Server {
       const named = looked.r.sources.some((x) => x.state !== 'skipped');
       const competitorFound = Boolean(looked.r2 && looked.r2.sources.some((x) => x.state === 'found'));
       try {
-        const ans = !named && !(name === 'deal_strategy_coach' && competitorFound)
+        const ans = !named && !(name === 'deal_strategy_coach' && competitorFound) && !looked.noRival
           ? askForCompany(name, spec.nameKey, spec.domainKey, String(t[spec.nameKey] ?? ''), looked.r)
           : factAnswer(name, t, looked.r, looked.label, looked.r2, looked.label2);
         return { content: [{ type: 'text', text: capNote + (inputEvidence.notice ? inputEvidence.notice + '\n\n' : '') + ans.text }], _meta: ans.meta };

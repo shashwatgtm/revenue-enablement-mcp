@@ -48,6 +48,7 @@ exports.reason = reason;
 exports.cleanText = cleanText;
 exports.namesPerson = namesPerson;
 exports.clip = clip;
+exports.ownSite = ownSite;
 exports.normaliseDomain = normaliseDomain;
 exports.readPage = readPage;
 exports.tagHeadline = tagHeadline;
@@ -356,6 +357,9 @@ function normCert(c) {
         return u.includes('PLUS') ? 'Cyber Essentials Plus' : 'Cyber Essentials';
     return u;
 }
+// Round 4: an archive, shortener, social network or directory is never read as a company's own website
+const THIRD_PARTY = /(^|\.)(archive\.org|archive\.ph|archive\.today|archive\.is|bit\.ly|t\.co|tinyurl\.com|goo\.gl|ow\.ly|linktr\.ee|facebook\.com|fb\.com|linkedin\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|youtu\.be|tiktok\.com|medium\.com|substack\.com|crunchbase\.com|wikipedia\.org|wikidata\.org|github\.com|gitlab\.com|google\.com|notion\.site|wixsite\.com|blogspot\.com|wordpress\.com|angel\.co|wellfound\.com|apple\.com|bloomberg\.com|zoominfo\.com|glassdoor\.com|indeed\.com)$/;
+function ownSite(input) { const d = normaliseDomain(input); return d && !THIRD_PARTY.test(d) ? d : ''; }
 function normaliseDomain(input) {
     let d = String(input || '').trim().toLowerCase();
     d = d.replace(/^[a-z]+:\/\//, '').replace(/[/?#].*$/, '').replace(/:\d+$/, '').replace(/^www\./, '');
@@ -1029,7 +1033,7 @@ exports.lookupsOff = lookupsOff;
 function mergeCands(xs) {
     const out = [];
     for (const c of xs) {
-        const d = c.domain ? normaliseDomain(c.domain) : '';
+        const d = c.domain ? ownSite(c.domain) : '';
         const same = out.find(o => (d && o.domain && normaliseDomain(o.domain) === d) || (c.cik && o.cik === c.cik) || (c.qid && o.qid === c.qid));
         if (same) {
             same.domain ||= d || undefined;
@@ -1050,7 +1054,7 @@ function mergeCands(xs) {
 function candLine(c) { return `${c.label}${c.domain ? ' (' + c.domain + ')' : ''}${c.ticker ? ', ticker ' + c.ticker : ''}: ${c.desc} [found in ${c.from}]`; }
 async function companyLookup(req) {
     const name = cleanText(String(req.name || '')).slice(0, 120);
-    let domain = normaliseDomain(String(req.domain || ''));
+    let domain = ownSite(String(req.domain || ''));
     const pages = req.pages && req.pages.length ? req.pages : ['about', 'newsroom', 'careers', 'security'];
     const key = JSON.stringify([name.toLowerCase(), domain, pages, req.ticker || '', req.cik || '', Boolean(req.nested)]);
     const hit = cache.get(key);
@@ -1077,7 +1081,7 @@ async function companyLookup(req) {
     const secP = req.sec !== false && (name || req.cik) ? readSec(name, req.cik, req.ticker, deadline, domain, wdP, confirm) : null;
     const wd = await wdP;
     if (!domain && wd.website) {
-        domain = normaliseDomain(wd.website);
+        domain = ownSite(wd.website);
         if (domain) {
             siteP = readWebsite(domain, pages, deadline);
             siteDoneP = siteP;
@@ -1145,15 +1149,27 @@ async function companyLookup(req) {
         const primaryKnown = self.length > 0;
         if (exact.length >= 2 || (!primaryKnown && cands.length >= 1)) {
             // no candidate is picked for the user: up to three are looked up side by side and each keeps its own facts
-            const ctx = new Set(String(req.context || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3));
-            const score = (c) => (c.exact ? 4 : 0) + (c.cik ? 2 : 0) + (c.domain ? 1 : 0) + c.desc.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3 && ctx.has(w)).length * 2;
+            // round 4: the candidate that fits the seller's own words is ranked first; weight of record only breaks ties
+            const STOP = /^(with|that|this|from|your|their|they|them|have|will|into|over|more|most|than|sell|sells|selling|platform|software|solution|solutions|product|products|tool|tools|teams?|company|companies|business|helps?|using|based|built|make|makes|every|other|about|which|where|when|what|while|also|only|data|service|services|system|systems)$/;
+            const ctx = new Set(String(req.context || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3 && !STOP.test(w)));
+            const stem = (w) => w.replace(/(ing|ion|ions|ed|es|s)$/, '');
+            const ctxS = new Set([...ctx].map(stem));
+            const fitText = (t) => new Set(t.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3 && ctxS.has(stem(w)))).size;
+            const score = (c) => fitText(c.desc) * 3 + (c.exact ? 4 : 0) + (c.cik ? 2 : 0) + (c.domain ? 1 : 0);
             const ranked = [...cands].filter(c => c.domain || c.cik).sort((x, y) => score(y) - score(x)).slice(0, 3);
             const budget = Math.max(2500, Math.min(4500, 8800 - (Date.now() - t0)));
-            const nest = (c) => companyLookup({ name: c.label, domain: c.domain, cik: c.cik, pages: ['newsroom', 'about'], nested: true, budget, sec: Boolean(c.cik) });
+            const nest = (c) => companyLookup({ name: c.label, domain: c.domain, cik: c.cik, pages: ['newsroom', 'about'], nested: true, budget, sec: true });
             const alts = await Promise.all(ranked.map(nest));
             const weight = (x) => x.facts.length + x.filings.length + x.news.length + x.pages.reduce((n, p) => n + p.dated_items.length + (p.blocks.length ? 1 : 0), 0);
-            const order = alts.map((x, i) => ({ x, c: ranked[i] })).sort((m, n) => weight(n.x) - weight(m.x));
-            result = { ...result, facts: [], pages: [], news: [], filings: [], jobs: undefined, github: undefined, ambiguous: true, cands, candidates: cands.map(candLine), alternates: order.map(o => ({ ...o.x, assumed: candLine(o.c) })) };
+            const fitOf = (x, c) => fitText([c.desc, x.industry || '', ...x.facts.map(f => f.value), ...x.pages.flatMap(p => [p.title, p.description, ...p.blocks.slice(0, 4)])].join(' '));
+            // the same company found twice (same filer, same website or same legal entity) is shown once
+            const keyOf = (x, c) => [x.query.domain ? 'd:' + normaliseDomain(x.query.domain) : '', c.cik ? 'c:' + Number(c.cik) : '', ...x.sources.map(z => /CIK0*(\d+)/.exec(z.url || '')?.[1]).filter(Boolean).map(k => 'c:' + Number(k)), ...x.facts.filter(f => /\bLEI\b/i.test(f.field)).map(f => 'l:' + f.value)].filter(Boolean);
+            const seen = new Set();
+            const order = alts.map((x, i) => ({ x, c: ranked[i], fit: fitOf(x, ranked[i]), w: weight(x) }))
+                .sort((m, n) => n.fit - m.fit || n.w - m.w)
+                .filter(o => { const k = keyOf(o.x, o.c); if (k.some(z => seen.has(z)))
+                return false; k.forEach(z => seen.add(z)); return true; });
+            result = { ...result, facts: [], pages: [], news: [], filings: [], jobs: undefined, github: undefined, ambiguous: true, cands, candidates: cands.map(candLine), alternates: order.map(o => ({ ...o.x, assumed: candLine(o.c), fit: o.fit })) };
         }
     }
     // a lookup that hit a timeout is not cached, so the next call tries again

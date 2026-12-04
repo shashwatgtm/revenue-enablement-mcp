@@ -5,6 +5,7 @@
 import { dayOf, SEC_8K_ITEMS, candLine, type LookupResult, type JobsRead } from './lookup.ts';
 import { profileFor, resells, type Profile } from './profiles.ts';
 import { q, link, parseMoney, pct, nextFye } from './evidence.ts';
+import { clip } from './lookup.ts';
 
 type A = Record<string, unknown>;
 const DAY = 86400000;
@@ -73,6 +74,25 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     const kind = (NEWS_KINDS.find(([, re]) => re.test(it.title))?.[0] || 'news') as Kind;
     add({ kind, text: `${it.from === 'its own news feed' ? `${L}'s news feed` : `${L}'s newsroom page`} lists "${q(it.title)}", dated ${it.date}`, short: `"${q(headline(it.title, kind))}"`, date: it.date, when: `announced ${it.date}`, cite: link(it.url), age: ageOf(it.date) });
     if (seen.size >= 5) break;
+  }
+  // 1b. ownership the company states itself: "now part of", "acquired by", "a subsidiary of" (home, about and news)
+  {
+    const OWN = /\b(?:now (?:a )?part of|is (?:now )?part of|joined|has been acquired by|was acquired by|acquired by|a subsidiary of|wholly.owned subsidiary of|a division of)\s+((?:the\s)?[A-Z][\w&.'-]*(?:\s+(?:[A-Z][\w&.'-]*|&|of|Group|Inc\.?|Ltd\.?|plc|AG|SE)){0,4})/;
+    const lab = label.toLowerCase();
+    const srcs = [
+      ...r.pages.filter(p => ['home', 'about', 'newsroom'].includes(p.kind)).flatMap(p => [p.description, ...(p.blocks || []), ...(p.text ? p.text.split(/(?<=[.!?])\s+/) : [])].filter(Boolean).map(t => ({ t, url: p.url, when: `page read ${dayOf(p.fetched_at)}`, date: dayOf(p.fetched_at), from: `Its ${p.kind === 'home' ? 'home' : p.kind} page` }))),
+      ...r.news.map(n => ({ t: n.title, url: n.url, when: `announced ${n.date}`, date: n.date, from: "Its news feed" })),
+    ];
+    for (const x of srcs) {
+      if (x.t.length > 300) continue;
+      const m = OWN.exec(x.t);
+      if (!m) continue;
+      const owner = m[1].replace(/\s+(?:and|in|to|for|with)$/i, '').trim();
+      if (!owner || owner.toLowerCase().startsWith(lab) || /^(the )?(team|family|community|journey|mission|world|future|club|program|programme|network)\b/i.test(owner) || owner.split(/\s+/).length > 5) continue;
+      if (/\bjoined\b/.test(m[0]) && !/\b(acquisition|acquired|company|group)\b/i.test(x.t)) continue;
+      add({ kind: 'parent', text: `${x.from} says "${q(clip(x.t, 220))}"`, short: q(owner), date: x.date, when: x.when, cite: link(x.url), age: ageOf(x.date) });
+      break;
+    }
   }
   // 2. SEC EDGAR (a registrant that stopped filing more than 18 months ago keeps only the note that it stopped)
   const staleSec = r.facts.some(x => x.field === 'SEC filing activity');
@@ -152,7 +172,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     else if (f.field === 'Founded') add({ ...base, kind: 'founded', text: `Founded: ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Parent')) add({ ...base, kind: 'parent', text: `Parent organisation: ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Subsidiaries')) add({ ...base, kind: 'subsidiaries', text: `Units listed as subsidiaries: ${q(f.value)}`, short: q(f.value.replace(/^\d+\+?: /, '').split(', ').slice(0, 3).join(', ')), extra: f.value.replace(/^\d+\+?: /, '') });
-    else if (f.field.startsWith('Stock exchange') && !out.some(o => o.kind === 'stale')) add({ ...base, kind: 'listing', text: `Listed on ${q(f.value)}`, short: q(f.value) });
+    else if (f.field.startsWith('Stock exchange') && !out.some(o => o.kind === 'stale')) add({ ...base, kind: 'listing', text: /\botc\b|over.the.counter|pink sheets/i.test(f.value) ? `Quoted over the counter on ${q(f.value)} (usually a secondary quotation; check the primary listing)` : `Listed on ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Employees')) add({ ...base, kind: 'employees', text: `Employees: ${q(f.value)}${base.age > 730 ? ' (more than two years old, so it may be out of date)' : ''}`, short: `${q(f.value.split(' as of')[0])} employees`, val: parseMoney(f.value.split(' as of')[0]) ?? undefined });
     else if (f.field.startsWith('Revenue')) add({ ...base, kind: 'wd_revenue', text: `Reported revenue: ${q(f.value)}${base.age > 730 ? ' (more than two years old, so it may be out of date)' : ''}`, short: q(f.value) });
   }
@@ -205,14 +225,13 @@ const trimDot = (s: string) => s.replace(/[.\s]+$/, '');
 export interface Read { f: F; w: number; theme: string; what: string; so: string; act: string; q: string; mail: string; subj: string; slot: string; risk?: string }
 type Ctx = { L: string; sol: string; P: Profile; persona: string; resell: boolean };
 
-function jobsDetail(f: F, P: Profile): { rel: number; titles: string[]; hub: string; depts: string } {
+function jobsDetail(f: F, P: Profile): { depts: [string, number][]; locs: [string, number][]; match?: [string, number] } {
   const j = f.data as JobsRead | undefined;
-  if (!j) return { rel: 0, titles: [], hub: '', depts: '' };
-  const relRows = P.id === 'generic' ? [] : j.titles.filter(t => P.depts.test(`${t.dept} ${t.title}`));
-  const titles = [...new Set(relRows.map(t => t.title))].slice(0, 3);
-  const top = j.locs[0];
-  const hub = j.locs.slice(1).find(([l, n]) => n >= Math.max(3, j.total * 0.2) && top && l !== top[0])?.[0] || '';
-  return { rel: relRows.length, titles, hub, depts: j.depts.slice(0, 3).map(([d, n]) => `${d || 'no team given'} ${n}`).join(', ') };
+  if (!j) return { depts: [], locs: [] };
+  const depts = j.depts.filter(([d]) => d).slice(0, 3);
+  // a department the board itself names that matches the seller's buying function (its own count, never a derived one)
+  const match = j.depts.find(([d]) => d && P.depts.test(d));
+  return { depts, locs: j.locs.filter(([l]) => l).slice(0, 2), match };
 }
 
 export function readFact(f: F, c: Ctx): Read | null {
@@ -227,8 +246,8 @@ export function readFact(f: F, c: Ctx): Read | null {
   const dt = f.date;
   const area0 = P.metrics.split(',')[0];
   switch (f.kind) {
-    case 'funding': return base(9, 'new funding', `${f.short} (${dt})`, P.growth, `Ask which target the round pays for and who owns it, then size ${P.noun} against that target.`, `You announced ${f.short} on ${dt}. Which targets came with that money, and which of them depend on ${P.area}?`, `a round like that usually comes with a target that lands on ${P.area}`, `after the ${dt.slice(0, 7)} round`, 'Identify pain');
-    case 'acquisition': case 'f_acq': return base(9, 'acquisition', f.kind === 'f_acq' ? `${f.short}, filed on Form 8-K` : `${f.short} (${dt})`, P.mna, `Find out which systems and teams are being combined and who decides which tools stay; offer ${P.noun} as the common layer before the integration plan is fixed.`, `${f.kind === 'f_acq' ? `Your 8-K of ${dt} reports ${f.short.replace(/^the \S+ /, 'a ')}` : `You announced ${f.short} on ${dt}`}. Which systems and teams are being combined, and who decides which tools stay?`, P.mna, f.kind === 'f_acq' ? 'the merger and your team' : 'the acquisition and what changes', 'Decision process', 'Integration work can pause new purchases; ask for the integration timeline.');
+    case 'funding': return base(9, 'new funding', `${f.short} (${dt})`, P.growth, `Ask which target the round pays for and who owns it, then size ${P.nounA || P.noun} against that target.`, `You announced ${f.short} on ${dt}. Which targets came with that money, and which of them depend on ${P.area}?`, `a round like that usually comes with a target that lands on ${P.area}`, `after the ${dt.slice(0, 7)} round`, 'Identify pain');
+    case 'acquisition': case 'f_acq': return base(9, 'acquisition', f.kind === 'f_acq' ? `${f.short}, filed on Form 8-K` : `${f.short} (${dt})`, P.mna, `Find out which systems and teams are being combined and who decides which tools stay; offer ${P.nounA || P.noun} as the common layer before the integration plan is fixed.`, `${f.kind === 'f_acq' ? `Your 8-K of ${dt} reports ${f.short.replace(/^the \S+ /, 'a ')}` : `You announced ${f.short} on ${dt}`}. Which systems and teams are being combined, and who decides which tools stay?`, P.mna, f.kind === 'f_acq' ? 'the merger and your team' : 'the acquisition and what changes', 'Decision process', 'Integration work can pause new purchases; ask for the integration timeline.');
     case 'f_restructure': return base(9, 'reorganisation', f.short, P.cost, 'Expect a payback test. Lead with work removed per person and offer a phased start.', `After ${f.short}, which projects survived the review, and what payback do they need?`, P.cost, 'after the reorganisation', 'Metrics', 'Budget scrutiny after a reorganisation; keep the first phase small and the payback inside the year.');
     case 'f_leader': return base(6, 'leadership change', f.short, 'a new leader reviews vendors and budgets in the first 100 days, so the approval path may have moved', 'Re-confirm the economic buyer and the approval path before the next stage.', `Your 8-K of ${dt} reports ${f.extra || 'an officer change'}. Has that changed who owns this decision or its budget?`, 'a change at the top usually resets priorities and budget owners', 'the leadership change', 'Economic buyer', 'The budget owner may have changed; confirm before sending a proposal.');
     case 'f_cyber': return base(9, 'cyber incident', `a cybersecurity incident reported on ${dt}`, 'an incident moves security review to the front of every purchase', 'Bring the security evidence pack to the first meeting.', `After the incident reported on ${dt}, what changed in how you review new vendors?`, 'after an incident, every new vendor gets a harder security review', 'security review after the incident', 'Decision criteria');
@@ -246,23 +265,25 @@ export function readFact(f: F, c: Ctx): Read | null {
     }
     case 'opinc': return (f.val ?? 0) < 0 ? base(5, 'operating loss', `${f.short} (${f.when})`, 'a company still losing money on operations judges new spend on payback; large losses at newly listed companies often include stock based compensation, so check the cash flow statement before you lean on it', 'Show payback inside the budget year and offer a phased start.', `Your annual report shows ${f.short}. How is new spend reviewed this year, and what payback does finance expect?`, 'every new cost has to show payback inside the year', 'payback inside the year', 'Economic buyer', 'Finance will test payback; bring the arithmetic.') : null;
     case 'jobs': {
-      const d = jobsDetail(f, P);
       if (!f.val) return null;
-      const relTxt = d.rel ? `${d.rel} of them in teams that use ${P.noun}${d.titles.length ? `, for example "${d.titles.map(t => q(t)).join('", "')}"` : ''}` : d.depts ? `by team: ${q(d.depts)}` : 'teams not given';
-      const hubQ = q(d.hub);
-      return base(d.rel >= 3 ? 7 : 5, d.hub ? `hiring, including a ${hubQ} team` : 'hiring', `${f.val} open roles on its job board, ${relTxt}${d.hub ? `; a large share in ${hubQ}` : ''}`,
-        d.hub ? `${trimDot(P.hiring)}; a growing team in ${hubQ} also means ${low(P.expansion)}` : P.hiring,
-        d.rel ? 'Use the open roles as the reason this cannot wait: each new hire in those teams starts on the current process.' : 'Ask which of the hiring teams would use it first.',
-        d.hub ? `You are hiring heavily in ${hubQ}. What does that team need from day one that the current setup does not give it?` : d.titles[0] ? `You are hiring for "${q(d.titles[0])}". What will that person be measured on, and what tools will they inherit?` : `You have ${f.val} open roles. Which team grows fastest this year, and what does it need first?`,
-        d.hub ? `you are hiring heavily in ${hubQ}, and a growing team inherits whatever process exists today` : d.titles[0] ? `you are hiring for roles like "${q(d.titles[0])}", and each new hire inherits today's process` : `you have ${f.val} roles open, and each new hire inherits today's process`,
-        d.hub ? `the ${hubQ} team` : 'the roles you are hiring for', 'Champion');
+      const d = jobsDetail(f, P);
+      const teams = d.depts.map(([n, k]) => `${q(n)} ${k}`).join(', ');
+      const where = d.locs.map(([n, k]) => `${q(n)} ${k}`).join(', ');
+      const what = `${f.val} open roles on its public job board${teams ? `; largest teams on the board: ${teams}` : ''}${where ? `; most listed locations: ${where}` : ''}`;
+      const m = d.match;
+      return base(m ? 7 : 5, 'hiring', what, P.hiring,
+        m ? `Open with the ${q(m[0])} team the board lists (${m[1]} open roles): ask what those hires will be measured on and what they will inherit.` : 'Ask which of the hiring teams depends most on this work, and start there.',
+        m ? `Your job board lists ${m[1]} open roles in ${q(m[0])}. What will those hires be measured on, and what process will they inherit?` : d.depts[0] ? `Your job board lists ${f.val} open roles, the largest team being ${q(d.depts[0][0])} (${d.depts[0][1]}). Which team depends most on ${P.area}?` : `Your job board lists ${f.val} open roles. Which team grows fastest this year, and what does it need first?`,
+        m ? `your job board lists ${m[1]} open roles in ${q(m[0])}, and new hires inherit whatever process exists today` : `your job board lists ${f.val} open roles, and new hires inherit whatever process exists today`,
+        m ? `${m[1]} open roles in ${q(m[0])}` : `${f.val} open roles`, 'Champion');
     }
-    case 'github': return ['devex', 'security', 'ai_platform'].includes(P.id) ? base(4, 'engineering activity', f.text.replace(/^Its /, `${L}'s `), `active public repositories show an engineering culture that will judge ${P.noun} on technical merit`, 'Bring an engineer to the first technical meeting.', 'How many internal services and repositories sit behind the public ones, and who owns each?', 'your public repositories suggest engineers will judge this on technical merit', `engineering at ${L}`, 'Identify pain') : null;
+    case 'github': return ['devex', 'security', 'ai_platform'].includes(P.id) ? base(4, 'engineering activity', f.text.replace(/^Its /, `${L}'s `), `active public repositories show an engineering culture that will judge ${P.nounA || P.noun} on technical merit`, 'Bring an engineer to the first technical meeting.', 'How many internal services and repositories sit behind the public ones, and who owns each?', 'your public repositories suggest engineers will judge this on technical merit', `engineering at ${L}`, 'Identify pain') : null;
     case 'certs': return ['grc', 'security', 'fraud', 'ccqa', 'support_ai'].includes(P.id) ? base(4, 'named certifications', `its pages name ${f.short}`, "the buyer's security team will test vendors against the same controls", `Send evidence mapped to ${f.short} before the security review asks.`, `Your pages name ${f.short}. Which of these will your security team test a vendor against?`, `you already hold ${f.short}, so I will keep the security part short: we map to those controls`, 'security review', 'Decision criteria') : null;
     case 'listing': case 'quarterly': case 'sec_reg': return P.id === 'devex' || topicAny ? base(f.kind === 'quarterly' ? 3 : 5, 'public company', f.kind === 'quarterly' ? `the 10-Q filed ${dt}` : f.text, P.listed, 'Find out who owns the audit or disclosure obligation that touches your area.', `As a public company, which of your ${P.area} controls does the auditor test, and who owns that evidence?`, low(P.listed), 'public company controls', 'Decision criteria') : null;
+    case 'parent': return base(8, 'owned by a parent', f.text.replace(/^Its /, `${L}'s `), 'a company owned by another usually follows the parent\'s vendor list, security review and signing limits, so the decision may sit with the parent', 'Ask early whether the parent has a preferred vendor or a group contract, and who signs above what amount.', `You are part of ${f.short}. Does a purchase like this follow the parent\'s vendor list or approval limits?`, `as part of ${f.short}, you may already have group standards for this`, 'the group and this decision', 'Economic buyer', 'The parent may have a group contract with a competitor; ask before pricing.');
     case 'stale': return base(5, 'ownership change', f.text, 'ownership may have changed (for example taken private), so approvals may sit with a new owner', 'Confirm who approves spend now.', 'Who owns the company now, and does that owner approve purchases like this?', '', 'ownership', 'Economic buyer');
-    case 'expansion': return base(8, 'expansion', `${f.short} (${dt})`, P.expansion, `Tie ${P.noun} to the new market's first year needs.`, `You announced ${f.short} on ${dt}. What does the new market need that your current setup does not cover?`, P.expansion, 'the new market', 'Identify pain');
-    case 'launch': return base(7, 'new launch', `${f.short} (${dt})`, P.launch, `Connect ${P.noun} to the launch and the team that owns it.`, `You announced ${f.short} on ${dt}. What has to go right in the next two quarters for it to succeed?`, P.launch, 'the launch', 'Identify pain');
+    case 'expansion': return base(8, 'expansion', `${f.short} (${dt})`, P.expansion, `Tie ${P.nounA || P.noun} to the new market's first year needs.`, `You announced ${f.short} on ${dt}. What does the new market need that your current setup does not cover?`, P.expansion, 'the new market', 'Identify pain');
+    case 'launch': return base(7, 'new launch', `${f.short} (${dt})`, P.launch, `Connect ${P.nounA || P.noun} to the launch and the team that owns it.`, `You announced ${f.short} on ${dt}. What has to go right in the next two quarters for it to succeed?`, P.launch, 'the launch', 'Identify pain');
     case 'partnership': return base(6, 'partnership', `${f.short} (${dt})`, P.partner, 'Ask what the partnership needs from their team that it cannot do today.', `You announced ${f.short} on ${dt}. What does it need from your team that you cannot do today?`, P.partner, 'the partnership', 'Identify pain');
     case 'customer': case 'award': case 'news': case 'results': case 'priority': case 'product': case 'customers_claim': {
       const newsy = NEWSY.includes(f.kind);
@@ -307,7 +328,14 @@ export function askWhichOne(label: string, domainKey: string, r: LookupResult): 
 }
 
 const LISTEN: Record<string, string> = { 'Metrics': 'a number, a baseline and an owner', 'Identify pain': 'a named process that breaks, and what it costs', 'Implicate pain': 'what happens to a target if nothing changes', 'Decision process': 'roles, steps and dates', 'Decision criteria': 'must haves you can map your proof to', 'Economic buyer': 'a title that controls the budget', 'Paper process': 'steps and lead times for legal, security and procurement', 'Champion': 'someone who gains personally if this works', 'Competition': 'other vendors, an in house build, or doing nothing' };
-const head = (title: string, r: LookupResult, fs: F[], c: Ctx, who: string) => [`# ${title}`, '', r.ambiguous && r.alternates?.length ? `For a seller of ${c.sol}. "${q(who)}" matches more than one company, so the cited facts sit with each candidate in the section "Which ${q(who)}?", looked up ${r.started_at.slice(0, 16).replace('T', ' ')} UTC from free public sources. The rest is the playbook for selling ${c.P.noun}. MISSING marks what was not found.` : `For a seller of ${c.sol}. Built on ${fs.length} cited fact${fs.length === 1 ? '' : 's'} about ${q(who)}, looked up ${r.started_at.slice(0, 16).replace('T', ' ')} UTC from free public sources and listed as F1, F2 and so on at the end. Lines marked with a fact use it; the rest is the playbook for selling ${c.P.noun}, written for this account. MISSING marks what was not found.`, ''];
+const head = (title: string, r: LookupResult, fs: F[], c: Ctx, who: string) => [`# ${title}`, '', r.ambiguous && r.alternates?.length ? `For a seller of ${c.sol}. "${q(who)}" matches more than one company, so the cited facts sit with each candidate in the section "Which ${q(who)}?", looked up ${r.started_at.slice(0, 16).replace('T', ' ')} UTC from free public sources. The rest is the playbook for selling ${c.P.nounA || c.P.noun}. MISSING marks what was not found.` : `For a seller of ${c.sol}. Built on ${fs.length} cited fact${fs.length === 1 ? '' : 's'} about ${q(who)}, looked up ${r.started_at.slice(0, 16).replace('T', ' ')} UTC from free public sources and listed as F1, F2 and so on at the end. Lines marked with a fact use it; the rest is the playbook for selling ${c.P.nounA || c.P.noun}, written for this account. MISSING marks what was not found.`, '', ...fitCheck(r, fs, c, who)];
+// round 4: when no fact ties the company to what the seller sells, say so with the company's own words, before the playbook
+function fitCheck(r: LookupResult, fs: F[], c: Ctx, who: string): string[] {
+  if (r.ambiguous || readsOf(fs, c).length) return [];
+  const own = fs.find(f => f.kind === 'product' && /home/.test(f.text)) || fs.find(f => f.kind === 'product') || fs.find(f => f.kind === 'industry');
+  if (!own) return [];
+  return [`**Fit check:** nothing found in ${q(who)}'s own record points to ${c.P.area}; ${own.text.replace(/^Its /, `${q(who)}'s `)} ${R(own)}. Confirm on the first call that ${q(who)} has this work at all before investing more time in the account.`, ''];
+}
 function bottomLine(reads: Read[], c: Ctx): string {
   const a = reads[0], b = reads[1];
   if (!a) return `**Bottom line:** no dated trigger was found in the sources read, so lead with discovery: open with ${c.P.entry}, and use the questions below to find the event that makes this urgent.`;
@@ -334,21 +362,30 @@ function missingLines(fs: F[], c: Ctx): string[] {
   return want.filter(([, k]) => !fs.some(f => k.includes(f.kind))).map(([n, , how]) => `- MISSING: ${n} (not found in the sources read). How to close it: ${how}.`);
 }
 const dateBack = (close: string, days: number) => { const t = Date.parse(close); return Number.isFinite(t) ? new Date(t - days * DAY).toISOString().slice(0, 10) : `${days} days before close`; };
+const nextWorkday = (from = new Date()) => { const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1)); while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1); return d; };
+// n steps spread from the next working day to the day before close; never a date before tomorrow
+const planDates = (close: string, n: number): string[] => { const a = nextWorkday().getTime(); const b = Math.max(a, Date.parse(close) - DAY); return Array.from({ length: n }, (_, k) => { const t = new Date(a + ((b - a) * k) / Math.max(1, n - 1)); while (t.getUTCDay() === 0 || t.getUTCDay() === 6) t.setUTCDate(t.getUTCDate() + (t.getTime() + DAY > b ? -1 : 1)); return t.toISOString().slice(0, 10); }); };
+const planAt = (close: string, daysBefore: number) => { const t = Math.max(nextWorkday().getTime(), Date.parse(close) - daysBefore * DAY); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : `${daysBefore} days before close`; };
 const quarterEnd = () => { const d = new Date(); const m = Math.floor(d.getUTCMonth() / 3) * 3 + 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 0)).toISOString().slice(0, 10); };
 
 function altSections(r: LookupResult, c: Ctx): string[] {
   const alts = r.alternates || [];
-  if (!alts.length) return [];
+  if (!alts.length) {
+    const cs = (r.cands || []).slice(0, 5);
+    if (!cs.length) return [];
+    return [`## Which ${q(r.query.name)}? ${cs.length} possible companies`, '', `No website domain was given and "${q(r.query.name)}" matches more than one name in the public records read. None could be tied to a website or filing in time, so no facts are used for any of them:`, '', ...cs.map((x, i) => `${i + 1}. ${q(candLine(x))}`), '', 'MISSING: company facts. Run it again with the right website domain for a full plan on one company.'];
+  }
   const others = (r.cands || []).filter(x => !alts.some(a => a.assumed === candLine(x))).map(x => q(candLine(x))).slice(0, 4);
-  const out = [`## Which ${q(r.query.name)}? ${alts.length} companies fit, so each is shown apart`, '', `No website domain was given and "${q(r.query.name)}" matches more than one real company. None is picked for you and no facts are mixed: the plan above holds for any of them, and the points below change it depending on which one this is.${others.length ? ` Other similar names found: ${others.join('; ')}.` : ''}`, ''];
+  const out = [`## Which ${q(r.query.name)}? ${alts.length} companies fit, so each is shown apart`, '', `No website domain was given and "${q(r.query.name)}" matches more than one real company. None is picked for you and no facts are mixed: the plan above holds for any of them, and the points below change it depending on which one this is.${others.length ? ` Other similar names found: ${others.join('; ')}.` : ''}`, '', ...((alts[0].fit || 0) > (alts[1]?.fit || 0) ? [`Listed first: the one whose own description and pages share the most words with what you sell.`, ''] : [`Listed by how much public record each has; none matches what you sell more than the others.`, '']), ];
   alts.forEach((a, i) => {
     const fa = buildFacts(a, a.query.name);
     const rd = readsOf(fa, c).slice(0, 2);
     out.push(`### ${i + 1}. ${q(a.assumed || a.query.name)}`, '');
-    const shown = fa.filter(f => !['country', 'founded'].includes(f.kind)).slice(0, 4);
+    // every fact an "If it is this one" line rests on is printed under this candidate, with its source
+    const shown = [...new Set([...rd.map(x => x.f), ...fa.filter(f => !['country', 'founded'].includes(f.kind))])].slice(0, 5);
     if (!shown.length) out.push('- MISSING: no dated or registered facts found for this one in the sources read.');
-    for (const f of shown) out.push(`- ${f.text}. Source: ${f.when}${f.cite ? ', ' + f.cite : ''}.`);
-    for (const x of rd) out.push(`- If it is this one: ${trimDot(x.so)}. Do: ${x.act}`);
+    shown.forEach((f, k) => out.push(`- (${i + 1}.${k + 1}) ${f.text}. Source: ${f.when}${f.cite ? ', ' + f.cite : ''}.`));
+    for (const x of rd) out.push(`- If it is this one, because of (${i + 1}.${shown.indexOf(x.f) + 1}): ${trimDot(x.so)}. Do: ${x.act}`);
     out.push('');
   });
   const doms = alts.map(a => a.query.domain).filter(Boolean).slice(0, 3).map(d => `"${d}"`);
@@ -381,7 +418,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
   const fs = buildFacts(r, label);
   const f2 = r2 && label2 ? buildFacts(r2, label2) : undefined;
   const sol = shortSol(args.your_solution);
-  const P = profileFor(String(args.your_solution || '') + ' ' + String(args.industry || ''));
+  const P = profileFor(String(args.your_solution || ''));
   const c: Ctx = { L: q(label), sol, P, persona: u(args.target_persona, 60), resell: resells(String(args.your_solution || '')) };
   const L = c.L;
   const reads = readsOf(fs, c);
@@ -391,7 +428,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
   switch (tool) {
     case 'account_plan_builder': {
       out.push(...head(`Account plan: ${L}`, r, fs, c, label), amb ? `**Bottom line:** "${q(r.query.name)}" matches more than one company, so this plan is written to hold for any of them; the section "Which ${q(r.query.name)}?" shows what changes for each.` : bottomLine(reads, c), '');
-      const who = pick(fs, 'industry', 'hq', 'country', 'founded', 'legal', 'register', 'listing', 'sec_reg', 'employees', 'revenue', 'wd_revenue', 'stale', 'subsidiaries', 'parent').slice(0, 7);
+      const who = pick(fs, 'parent', 'industry', 'hq', 'country', 'founded', 'legal', 'register', 'listing', 'sec_reg', 'employees', 'revenue', 'wd_revenue', 'stale', 'subsidiaries').slice(0, 7);
       const says = pick(fs, 'product', 'priority', 'customers_claim').slice(0, 2);
       out.push('## 1. Business context', '');
       if (who.length) out.push(...who.map(f => `- ${f.text} ${R(f)}`));
@@ -414,8 +451,8 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
         lead ? `- Open on ${low(trimDot(lead.what))} ${R(lead.f)}; send a short note that says what it means for ${P.area} and asks for 30 minutes.` : `- Ask for a 30 minute discovery call with ${P.entry}; bring three questions from the discovery list.`,
         reads[1] ? `- Prepare a one page view of ${reads[1].theme} ${R(reads[1].f)} and what it changes for ${P.area}; use it to reach the second team.` : '- Map the buying group in section 3 and confirm titles with your first contact.',
         `- Confirm the baseline numbers you will need later: ${P.metrics}.`,
-        '', '**Days 31 to 60: prove value on their own data**', `- Propose the first proof: ${P.pilot}.${jobsR && /including/.test(jobsR.theme) ? ` Run it with ${jobsR.subj} ${R(jobsR.f)}: a growing team has the least fixed process.` : ''}`, '- Agree the success measure and the decision date in writing before the proof starts.', `- Meet the technical evaluator early: ${P.roles.find(x => x.heart === 'T')?.win || 'bring the integration and security pack'}.`,
-        '', '**Days 61 to 90: build the case and the path to signature**', `- Turn the proof into a business case in the buyer's numbers (${P.metrics.split(',').slice(0, 2).map(s => s.trim()).join(' and ')}).`);
+        '', '**Days 31 to 60: prove value on their own data**', ...(reads[2] ? [`- Because of ${reads[2].theme} ${R(reads[2].f)}: ${reads[2].act}`] : []), `- Propose the first proof: ${P.pilot}.${jobsR && /including/.test(jobsR.theme) ? ` Run it with ${jobsR.subj} ${R(jobsR.f)}: a growing team has the least fixed process.` : ''}`, '- Agree the success measure and the decision date in writing before the proof starts.', `- Meet the technical evaluator early: ${P.roles.find(x => x.heart === 'T')?.win || 'bring the integration and security pack'}.`,
+        '', '**Days 61 to 90: build the case and the path to signature**', ...(reads.find(x => x.risk) ? [`- Clear the risk the record shows before the readout: ${reads.find(x => x.risk)!.risk} ${R(reads.find(x => x.risk)!.f)}`] : []), `- Turn the proof into a business case in the buyer's numbers (${P.metrics.split(',').slice(0, 2).map(s => s.trim()).join(' and ')}).`);
       if (fye) out.push(`- Budget timing: the fiscal year ends ${fye.extra}; get the case into next year's plan ${Number(fye.val) <= 90 ? 'this month, the year end is close' : 'before the budget round'} ${R(fye)}.`);
       else out.push("- Budget timing: MISSING (no fiscal year end in public records); ask when next year's budget is set.");
       if (legal) out.push(`- Paper process: start vendor onboarding with ${legal.short} now ${R(legal)}.`);
@@ -426,7 +463,6 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
       out.push(...rk, ...P.risks.slice(0, Math.max(2, 4 - rk.length)).map(([a, b]) => `- ${a}: ${b}.`));
       const ms = missingLines(fs, c);
       if (ms.length && !amb) out.push('', '## 7. Gaps to close', '', ...ms);
-      if (amb) out.push('', ...altSections(r, c));
       break;
     }
     case 'discovery_question_bank': {
@@ -436,17 +472,16 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
       if (factQs[0]) out.push(`**Open the call with:** "Before we start, I read about ${low(trimDot(factQs[0].what))}. ${cap(trimDot(factQs[0].mail || factQs[0].so))}. Is that how you see it?" ${R(factQs[0].f)}`, '');
       let n = 0;
       if (factQs.length) { out.push(`## Tied to what is happening at ${L} now`, ''); for (const x of factQs) out.push(`${++n}. "${x.q}" ${R(x.f)} (MEDDPICC: ${x.slot}). Why ask: ${trimDot(x.so)}. Listen for: ${LISTEN[x.slot] || 'specifics'}.`); out.push(''); }
-      const extra: [string, string][] = [["What happens to this year's targets if nothing changes?", 'Implicate pain'], ['Who else needs to agree before this is approved, and what will each of them look for?', 'Decision process'], ['How do purchases like this get contracted: security review, legal, procurement, and how long does each take?', 'Paper process'], ['Who on your side gains most if this works, and would they present it internally?', 'Champion'], ['What else are you considering, including building it or doing nothing?', 'Competition'], ['What number would you report to your leadership if this worked?', 'Metrics']];
+      const extra: [string, string][] = [['When did this last go wrong badly enough that someone senior asked about it?', 'Identify pain'], ['If this were solved, which project or target would get the time or budget back?', 'Implicate pain'], ['Is money for this already set aside, or would it come from another budget line, and when does that budget reset?', 'Economic buyer'], ['Which systems would this have to connect to, and who owns each of them?', 'Decision criteria'], ['What would make you stop a pilot early?', 'Decision criteria'], ['Have you tried to fix this before, and what happened?', 'Competition'], ['Who would run this day to day, and how much of their time can they give it?', 'Champion'], ['What has to be true by the end of this quarter for this to count as on track?', 'Metrics'], ['Who could block this late, and what would they need to see first?', 'Decision process'], ['How long did the last purchase like this take, from first call to signature?', 'Paper process']];
       const asked = new Set(factQs.map(x => x.q.slice(0, 30)));
       const rest = [...P.questions, ...extra].filter(([qq]) => !asked.has(qq.slice(0, 30)));
       const seenQ = new Set<string>();
       out.push(`## On ${P.area} at ${L}`, '');
-      for (const [qq, sl] of rest) { if (n >= N) break; if (seenQ.has(qq)) continue; seenQ.add(qq); out.push(`${++n}. "${qq.replace(/\{L\}/g, L)}" (MEDDPICC: ${sl}). Listen for: ${LISTEN[sl] || 'specifics'}.`); }
+      for (const [qq, sl] of rest) { if (n >= N) break; const k4 = qq.toLowerCase().split(/\s+/).slice(0, 4).join(' '); if (seenQ.has(qq) || seenQ.has(k4)) continue; seenQ.add(qq); seenQ.add(k4); out.push(`${++n}. "${qq.replace(/\{L\}/g, L)}" (MEDDPICC: ${sl}). Listen for: ${LISTEN[sl] || 'specifics'}.`); }
       const pub = pick(fs, 'revenue', 'employees', 'jobs', 'hq', 'listing', 'legal', 'register').slice(0, 4);
       if (pub.length) out.push('', '## Already public, so do not ask', '', ...pub.map(f => `- ${f.text.replace(/^Its /, `${L}'s `)} ${R(f)}`));
       const pain = u(args.known_pain_points, 160);
       if (pain) out.push('', `You noted "${pain}". Test it against ${factQs[0] ? `${factQs[0].theme} ${R(factQs[0].f)}` : 'the first answers'}: has the problem grown since then?`);
-      if (amb) out.push('', ...altSections(r, c));
       break;
     }
     case 'email_sequence_generator': {
@@ -464,15 +499,15 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
       for (let i = 0; i < N; i++) {
         const x = pool[i];
         if (x) {
-          const line2 = c.resell ? `For a firm that delivers this to its own clients, ${sol} is built to sit inside your offer.` : `That is where ${sol} helps: ${P.outcome}.`;
-          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', `I read about ${low(trimDot(x.what))}. ${cap(trimDot(x.mail))}.`, '', `${cap(trimDot(x.so))}. ${line2}`, '', ctas[i], '', 'Best regards,', '[your name]', '');
+          const pitch = [`That is where ${sol} helps: ${P.outcome}.`, `A first step that keeps the risk low: ${P.pilot}.`, `Teams in that position usually start by measuring ${P.metrics.split(',')[0].trim()}; that is the number ${sol} is judged on.`, `The question I would ask first is: "${P.questions[0][0].replace(/\{L\}/g, L)}"`];
+          const line2 = c.resell ? (i === 0 ? `For a firm that delivers this to its own clients, ${sol} is built to sit inside your offer.` : pitch[i % pitch.length]) : pitch[i % pitch.length];
+          out.push(`### Email ${i + 1} (day ${days[i]}) ${R(x.f)}`, `Subject: ${x.subj}`, '', 'Hello,', '', `I read about ${low(trimDot(x.what))}. ${cap(trimDot(x.mail))}.`, '', `${cap(trimDot(x.so))}. ${line2}`, '', ctas[i], '', 'Best regards,', '');
         } else {
           const fb = fallback[(i - pool.length) % fallback.length];
-          out.push(`### Email ${i + 1} (day ${days[i]}), built on the role because no further company fact was found`, `Subject: ${fb.subj}`, '', 'Hello,', '', fb.body, '', ctas[i], '', 'Best regards,', '[your name]', '');
+          out.push(`### Email ${i + 1} (day ${days[i]}), built on the role because no further company fact was found`, `Subject: ${fb.subj}`, '', 'Hello,', '', fb.body, '', ctas[i], '', 'Best regards,', '');
         }
       }
       out.push('Each email addresses the role, not a named person, and uses company facts only. Each subject is a new subject, never a reply line.');
-      if (amb) out.push('', ...altSections(r, c));
       break;
     }
     case 'deal_strategy_coach': {
@@ -481,8 +516,8 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
       const close = /^\d{4}-\d{2}-\d{2}$/.test(String(args.close_date || '')) ? String(args.close_date) : quarterEnd();
       const comp = u(args.competitors, 160);
       out.push(...head(`Deal strategy: ${u(args.deal_name, 80) || 'your deal'}`, buyerNamed || !r2 ? r : r2, buyerNamed ? fs : f2 || [], c, buyerNamed ? label : label2 || label));
-      out.push(`Stage: ${stage}. Target close: ${close}${args.close_date ? '' : ' (end of this quarter; no close date was given)'}.${comp ? ` Competing with: ${comp}.` : ''}`, '');
-      if (!buyerNamed) out.push(`The buyer is not named ("${u(args.buyer_company, 80)}"), so nothing was looked up about it. The strategy rests on your inputs, the playbook for ${P.noun} and the competitor facts.`, '');
+      out.push(`Stage: ${stage}. Target close: ${close}${args.close_date ? '' : ' (an assumption: no close date was given, so this plan uses the end of this quarter; replace it with your date)'}.${comp ? ` Competing with: ${comp}.` : ''}`, '');
+      if (!buyerNamed) out.push(`The buyer is not named ("${u(args.buyer_company, 80)}"), so nothing was looked up about it. The strategy rests on your inputs, the playbook for ${P.nounA || P.noun} and the competitor facts.`, '');
       out.push(amb ? `**Bottom line:** the buyer's name matches more than one company, so the plan below works for any of them and the section "Which ${q(r.query.name)}?" shows what changes for each.` : buyerNamed ? bottomLine(reads, c) : `**Bottom line:** win on proof and paperwork speed: ${P.pilot}, with security, legal and procurement started in parallel.`, '');
       if (buyerNamed && reads.length) { out.push('## What the public record changes for this deal', ''); for (const x of reads.slice(0, 5)) out.push(`- ${cap(x.what)} ${R(x.f)}: ${trimDot(x.so)}. Do: ${x.act}`); out.push(''); }
       out.push(...rolesTable(buyerNamed ? reads : [], c, buyerNamed ? L : 'the buyer', 'Who to work (Helix HEART x JTBD)'), '');
@@ -504,11 +539,12 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
       }
       out.push('', `## Close plan to ${close}`, '', '| By | Step | Owner |', '|---|---|---|');
       const steps: [number, string, string][] = [[28, 'Readout of results or proof with the economic buyer; agree the decision date', 'You and champion'], [24, 'Security review and data processing terms started (send the pack, do not wait for the questionnaire)', 'You, buyer security'], [18, 'Commercial terms: one trade for any discount (term, case study, start date)', 'You, buyer procurement'], [10, 'Legal redlines closed; signature path and signer confirmed', 'Buyer legal'], [3, 'Order form signed; kickoff date fixed', 'Both']];
-      for (const [d, s1, o] of steps) out.push(`| ${dateBack(close, d)} | ${s1} | ${o} |`);
+      const pd = planDates(close, steps.length);
+      steps.forEach(([, s1, o], k) => out.push(`| ${pd[k]} | ${s1} | ${o} |`));
+      if (Date.parse(close) - nextWorkday().getTime() < 14 * DAY) out.push('', `The close date leaves under two weeks, so these steps overlap: run security, commercial and legal at the same time.`);
       const fye = buyerNamed ? one(fs, 'fye') : undefined;
       if (fye) out.push('', `Fiscal year end ${fye.extra} ${R(fye)}: ${Date.parse(String(fye.extra)) >= Date.parse(close) ? 'your close date falls before it, so use the year end budget as the reason to sign now' : "your close date falls after it, so confirm the money is in next year's budget"}.`);
       out.push('', '## Ask in the next meeting', '', reads[0] && buyerNamed ? `- "${reads[0].q}" ${R(reads[0].f)}` : `- "${P.questions[0][0].replace(/\{L\}/g, 'your team')}"`, `- "What has to happen, and by when, for this to be signed by ${close}?"`, '- "Who else will see the proposal before it is signed, and what will they look for?"', '- "If we had to cut scope to sign this quarter, what would you keep?"');
-      if (amb) out.push('', ...altSections(r, c));
       break;
     }
     case 'competitive_trap_setter': {
@@ -531,6 +567,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
     }
     default: otherBody(tool, args, r, label, fs, c, out);
   }
+  if (amb) out.push('', ...altSections(r, c));
   out.push('');
   if (tool === 'deal_strategy_coach' && !r.sources.some(s => s.state !== 'skipped')) {
     if (f2 && r2 && label2) out.push(factsBlock(f2, label2, 'Competitor facts used').replace(/^F(\d+)\./gm, 'C$1.'), '', sourcesTable(r2, label2));
@@ -550,10 +587,12 @@ function otherBody(tool: string, args: A, r: LookupResult, label: string, fs: F[
   const rd = readsOf(fs, c);
   switch (tool) {
     case 'pricing_negotiation_guide': {
-      out.push(...head(`Pricing response against ${L}`, r, fs, c, label));
-      const pf = one(fs, 'pricing', 'noprice');
-      out.push(`## ${L}'s public price`, '');
-      if (pf) out.push(`- ${pf.text} ${R(pf)}.`, pf.kind === 'pricing' ? `- These are the price strings printed on the page. Confirm the plan, the unit (per agent, per seat, per month) and the billing period on the page before quoting them to a buyer ${R(pf)}.` : `- Any ${L} price the buyer quotes comes from a private quote, so ask to see it in writing before you move ${R(pf)}.`);
+      const noRival = !r.sources.some(z => z.state !== 'skipped');
+      if (noRival) out.push(`# Pricing response with no named competitor`, '', `For a seller of ${c.sol}. No competitor was named, so nothing was looked up: the buyer is weighing you against doing nothing, its current way of working or its budget. The response below is built only from the deal figures you gave.`, '', `## What replaces the competitor price`, '', `- The comparison is the cost of the problem today. Ask: "What does ${c.P.metrics.split(',')[0].trim()} cost you now, and what happens if nothing changes this year?"`, `- Defend the price against that cost and the first proof (${c.P.pilot}), not against a rival's list price.`);
+      else out.push(...head(`Pricing response against ${L}`, r, fs, c, label));
+      const pf = noRival ? undefined : one(fs, 'pricing', 'noprice');
+      if (!noRival) out.push(`## ${L}'s public price`, '');
+      if (noRival) { /* no public price to read */ } else if (pf) out.push(`- ${pf.text} ${R(pf)}.`, pf.kind === 'pricing' ? `- These are the price strings printed on the page. Confirm the plan, the unit (per agent, per seat, per month) and the billing period on the page before quoting them to a buyer ${R(pf)}.` : `- Any ${L} price the buyer quotes comes from a private quote, so ask to see it in writing before you move ${R(pf)}.`);
       else out.push(`- MISSING: no public pricing page found for ${L}.`);
       const lev = pick(fs, 'funding', 'opinc', 'f_restructure', 'stale', 'acquisition', 'f_acq').slice(0, 3);
       if (lev.length) out.push('', `## Leverage from ${L}'s record`, '', ...lev.map(f => `- ${f.text.replace(/^Its /, `${L}'s `)} ${R(f)}. ${f.kind === 'funding' ? 'A freshly funded competitor may discount hard to win logos; hold on value, not price.' : f.kind === 'opinc' ? 'A loss making competitor has less room to keep a deep discount at renewal; ask the buyer to compare year two prices.' : f.kind === 'stale' ? 'An ownership change can bring price rises; ask what the competitor has committed for renewal.' : "Ask the buyer how the change affects the competitor's support and roadmap."}`));
@@ -596,14 +635,16 @@ function otherBody(tool: string, args: A, r: LookupResult, label: string, fs: F[
       const close = /^\d{4}-\d{2}-\d{2}$/.test(String(args.target_close_date || '')) ? String(args.target_close_date) : quarterEnd();
       const rows: string[] = [];
       const cert = one(fs, 'certs', 'security_page'), legal = one(fs, 'legal', 'sec_reg', 'register'), fye = one(fs, 'fye'), chg = pick(fs, 'f_leader', 'f_acq', 'acquisition', 'f_restructure');
-      rows.push(`| ${dateBack(close, 42)} | Agree success criteria and decision date for the proof: ${c.P.pilot} | Both | playbook |`);
-      for (const x of chg.slice(0, 2)) rows.push(`| ${dateBack(close, 35)} | Re-confirm sponsor and approvers after ${x.short} | Both | ${R(x)} |`);
-      rows.push(`| ${dateBack(close, 28)} | Security review: ${cert ? `evidence mapped to ${cert.kind === 'certs' ? cert.short : 'the controls on its trust page'}` : 'send the security pack'} | You, then buyer security | ${cert ? R(cert) : 'playbook'} |`);
-      rows.push(`| ${dateBack(close, 21)} | Business case readout to the economic buyer (${c.P.roles[0].titles}) | Champion, you | playbook |`);
-      if (legal) rows.push(`| ${dateBack(close, 14)} | Contract with ${legal.short}: legal review | Buyer legal | ${R(legal)} |`);
-      if (fye) rows.push(`| ${dateBack(close, 7)} | Confirm the budget line against the ${fye.extra} year end | Buyer | ${R(fye)} |`);
-      rows.sort();
-      out.push(`Target signature: ${close}${args.target_close_date ? '' : ' (end of this quarter; no date was given)'}.`, '', '| Date | Step | Owner | Basis |', '|---|---|---|---|', ...rows, `| ${close} | Signature | Both | your input |`);
+      rows.push(`| ${planAt(close, 42)} | Agree success criteria and decision date for the proof: ${c.P.pilot} | Both | playbook |`);
+      for (const x of chg.slice(0, 2)) rows.push(`| ${planAt(close, 35)} | Re-confirm sponsor and approvers after ${x.short} | Both | ${R(x)} |`);
+      rows.push(`| ${planAt(close, 28)} | Security review: ${cert ? `evidence mapped to ${cert.kind === 'certs' ? cert.short : 'the controls on its trust page'}` : 'send the security pack'} | You, then buyer security | ${cert ? R(cert) : 'playbook'} |`);
+      rows.push(`| ${planAt(close, 21)} | Business case readout to the economic buyer (${c.P.roles[0].titles}) | Champion, you | playbook |`);
+      if (legal) rows.push(`| ${planAt(close, 14)} | Contract with ${legal.short}: legal review | Buyer legal | ${R(legal)} |`);
+      if (fye) rows.push(`| ${planAt(close, 7)} | Confirm the budget line against the ${fye.extra} year end | Buyer | ${R(fye)} |`);
+      // rows are already in working order; a close date too near for the usual gaps spreads them from the next working day
+      if (Date.parse(close) - 42 * DAY < nextWorkday().getTime()) { const pd = planDates(close, rows.length); rows.forEach((x, k) => { rows[k] = x.replace(/^\| \d{4}-\d{2}-\d{2} \|/, `| ${pd[k]} |`); }); }
+      if (Date.parse(close) - nextWorkday().getTime() < 14 * DAY) rows.unshift(`| ${planDates(close, 1)[0]} | The close date leaves under two weeks: run security, business case and legal review in parallel, not one after another | Both | playbook |`);
+      out.push(`Target signature: ${close}${args.target_close_date ? '' : ' (an assumption: no date was given, so this plan uses the end of this quarter; replace it with your date)'}.`, '', '| Date | Step | Owner | Basis |', '|---|---|---|---|', ...rows, `| ${close} | Signature | Both | your input |`);
       break;
     }
     case 'demo_script_builder': {

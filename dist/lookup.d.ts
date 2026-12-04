@@ -75,6 +75,7 @@ export interface LookupResult {
     cands?: Cand[];
     assumed?: string;
     alternates?: LookupResult[];
+    fit?: number;
 }
 export declare const SEC_UA = "Helix GTM Consulting research tools (https://gtmhelix.com)";
 export declare const SOURCE_NAMES: Record<SourceId, string>;
@@ -107,6 +108,7 @@ export declare const INSTRUCTION: RegExp;
 export declare const plain: (w: string) => string;
 export declare function namesPerson(s: string): boolean;
 export declare function clip(s: string, n?: number): string;
+export declare function ownSite(input: string): string;
 export declare function normaliseDomain(input: string): string;
 export declare const sameSite: (host: string, domain: string) => boolean;
 export declare function readPage(html: string, url: string, kind: string, fetched_at: string, lastMod?: string): PageRead;

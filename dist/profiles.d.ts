@@ -15,6 +15,7 @@ export interface Topic {
 export interface Profile {
     id: string;
     noun: string;
+    nounA?: string;
     area: string;
     outcome: string;
     metrics: string;
@@ -38,6 +39,7 @@ export interface Profile {
 }
 export declare const PROFILES: Profile[];
 export declare const GENERIC: Profile;
+export declare function profileFromWords(solution: string): Profile;
 export declare function profileFor(solution: string): Profile;
 export declare const resells: (solution: string) => boolean;
 //# sourceMappingURL=profiles.d.ts.map

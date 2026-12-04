@@ -13,7 +13,25 @@ const region_adapter_ts_1 = require("./region-adapter.js");
 const price_comparison_ts_1 = require("./price-comparison.js");
 const verticals_ts_1 = require("./verticals.js");
 const software_policy_ts_1 = require("./software-policy.js");
-const roi_scope_ts_1 = require("./roi-scope.js");
+const tool_evidence_ts_1 = require("./tool-evidence.js");
+const fact_body_ts_1 = require("./fact-body.js");
+const lookup_ts_1 = require("./lookup.js");
+// 4 Dec 2026 round 2: every text input is capped, so a pasted document cannot flood the answer.
+const MAX_INPUT_CHARS = 1500;
+function capDeep(v, hit) {
+    if (typeof v === 'string') {
+        if (v.length > MAX_INPUT_CHARS) {
+            hit.n++;
+            return v.slice(0, MAX_INPUT_CHARS);
+        }
+        return v;
+    }
+    if (Array.isArray(v))
+        return v.slice(0, 50).map(x => capDeep(x, hit));
+    if (v && typeof v === 'object')
+        return Object.fromEntries(Object.entries(v).slice(0, 60).map(([k, x]) => [k, capDeep(x, hit)]));
+    return v;
+}
 const build_profile_ts_1 = require("./build-profile.js");
 const reserve_tools_ts_1 = require("./reserve-tools.js");
 const widget_layer_ts_1 = require("./widget-layer.js");
@@ -3537,8 +3555,10 @@ function executeDemoScriptBuilder(args) {
 // message when a required input is missing. Tool code above is unchanged.
 // =============================================================================
 exports.SERVER_NAME = 'revenue-enablement-mcp';
-exports.SERVER_VERSION = '1.2.33';
-// Every tool only builds text from its inputs: no storage, no network, no side effects.
+exports.SERVER_VERSION = '1.7.0';
+const ISO_NAMES = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
+function isoCountry(code) { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
+// Every kept tool looks up one company at call time from free public sources (src/lookup.ts). No storage of inputs, no side effects.
 const TOOL_TITLES = {
     "account_plan_builder": "Account Plan Builder",
     "deal_strategy_coach": "Deal Strategy Coach",
@@ -3563,7 +3583,7 @@ function withMeta(tool) {
     return {
         ...tool,
         title,
-        annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+        annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     };
 }
 const NEGATIVE_AMOUNT = /\$\s*[-\u2212]\s*\d|(^|[\s(:=,;])[-\u2212](?:\$|usd|inr|eur|gbp|rs\.?|\u20b9|\u20ac|\u00a3)?\s?\d[\d,]*(?:\.\d+)?(?![\d,.]|\s*%)/i;
@@ -3676,8 +3696,32 @@ for (const tool of Object.values(tools)) {
     Object.assign((tool.inputSchema.properties ??= {}), (0, decision_limits_ts_1.decisionInputs)(tool.name));
     tool.description += (0, decision_limits_ts_1.decisionHelp)(tool.name);
 }
+// 4 Dec 2026 uniqueness rebuild: every kept tool looks up a real company at call time (src/lookup.ts, src/tool-evidence.ts).
+// The two tools no lookup can change are taken out of this build's tool list.
+for (const dropped of tool_evidence_ts_1.DROPPED_TOOLS)
+    delete tools[dropped];
+for (const [toolName, spec] of Object.entries(tool_evidence_ts_1.LOOKUP_TOOLS)) {
+    const tool = tools[toolName];
+    if (!tool)
+        continue;
+    const props = (tool.inputSchema.properties ??= {});
+    props[spec.nameKey] = { type: 'string', description: spec.nameDescription };
+    props[spec.domainKey] = { type: 'string', description: spec.domainDescription };
+    if (spec.secondDomainKey)
+        props[spec.secondDomainKey] = { type: 'string', description: 'Website domain of the first competitor you name, for example "vanta.com". Optional. The tool also looks up that competitor\'s own pages and registry facts.' };
+    if (spec.tickerKey)
+        props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
+    const schema = tool.inputSchema;
+    schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
+    // the description is replaced, not prefixed: the old text described an inputs only tool
+    tool.description = tool_evidence_ts_1.LOOKUP_DESCRIPTIONS[toolName].trim();
+    if (toolName === 'discovery_question_bank')
+        props.num_questions = { type: 'number', minimum: 5, maximum: 20, description: 'How many questions to write, 5 to 20 (default 12). The answer always gives exactly this many: questions tied to looked up facts first, then questions on your product area. Format is a JSON number. For example, 12.' };
+    if (toolName === 'email_sequence_generator')
+        props.num_emails = { type: 'number', minimum: 1, maximum: 7, description: 'How many emails to write, 1 to 7 (default 3). Emails open on different looked up facts first; if fewer facts are found, the rest are built on the role and labelled so. Always writes exactly this many emails are written and the answer says why. Format is a JSON number. For example, 3.' };
+}
 function createServer() {
-    const server = new index_js_1.Server({ name: exports.SERVER_NAME, version: exports.SERVER_VERSION }, { capabilities: { tools: {} } });
+    const server = new index_js_1.Server({ name: exports.SERVER_NAME, version: exports.SERVER_VERSION }, { capabilities: { tools: {} }, instructions: tool_evidence_ts_1.SERVER_INSTRUCTIONS });
     if (build_profile_ts_1.BUILD_PROFILE.profile !== "current")
         (0, widget_layer_ts_1.attachWidgets)(server);
     server.setRequestHandler(types_js_1.ListToolsRequestSchema, async () => ({
@@ -3690,7 +3734,12 @@ function createServer() {
             return (0, wave2_checkers_ts_1.callWaveTool)(request.params.name, request.params.arguments);
         // Run 20 round 1d (D086), the one choke point: every tools/call (stdio, hosted /mcp and /api/tools all come through here)
         // reaches a tool here. Run 40S (D6, safe by design): the input checks read the text as typed (hidden characters removed); then every text is escaped once, so nothing the caller typed can form markup in any answer. The words stay (src/escape-inputs.ts).
-        let typed = joinAbbreviations((0, escape_inputs_ts_1.cleanDeep)(request.params.arguments));
+        const capHit = { n: 0 };
+        let typed = joinAbbreviations((0, escape_inputs_ts_1.cleanDeep)(capDeep(request.params.arguments, capHit)));
+        const capNote = capHit.n ? `${capHit.n} input${capHit.n === 1 ? ' was' : 's were'} longer than ${MAX_INPUT_CHARS.toLocaleString('en-US')} characters and ${capHit.n === 1 ? 'was' : 'were'} cut to that length.\n\n` : '';
+        // Round 4: "none" as the pricing guide's competitor is an answer (no rival named), not a missing value
+        if (request.params.name === 'pricing_negotiation_guide' && typed && typeof typed.competitor === 'string' && /^\s*(none|no(ne)?|n\/?a|nobody|no (named )?(competitor|rival|vendor)s?|status quo|do nothing)\s*\.?\s*$/i.test(typed.competitor))
+            typed = { ...typed, competitor: 'no named competitor' };
         const inputEvidence = (0, input_evidence_ts_1.guardInputs)(typed, tools[request.params.name]?.inputSchema);
         typed = inputEvidence.args;
         const problem = checkRequiredInputs(request.params.name, typed);
@@ -3703,17 +3752,45 @@ function createServer() {
         const advice = (0, software_policy_ts_1.softwareAdvice)(typed);
         if (advice)
             return { content: [{ type: 'text', text: advice }] };
-        // Owner decision, 13 Nov 2026: ROI cases for GTM and marketing investments only (src/roi-scope.ts).
-        const outOfScope = (0, roi_scope_ts_1.roiScopeDecline)(name, typed);
-        if (outOfScope)
-            return { content: [{ type: 'text', text: outOfScope }] };
+        // 4 Dec 2026: the GTM only scope refusal for ROI cases is removed (blind test R2): any B2B seller's case is in scope.
+        // 4 Dec 2026 uniqueness rebuild: the company lookup runs before the tool, on every call of a kept tool.
+        const looked = await (0, tool_evidence_ts_1.lookupFor)(name, (typed ?? {}));
+        // Round 2: with lookups on, the answer is built from the facts themselves (src/fact-body.ts), not a template.
+        if (looked && !(0, lookup_ts_1.lookupsOff)()) {
+            const spec = tool_evidence_ts_1.LOOKUP_TOOLS[name];
+            const t = (typed ?? {});
+            const named = looked.r.sources.some((x) => x.state !== 'skipped');
+            try {
+                // round 5: the deal coach always answers; an unnamed buyer gets the strategy from the inputs ("unnamed fintech" and "Unnamed Series B fintech" alike)
+                const ans = !named && name !== 'deal_strategy_coach' && !looked.noRival
+                    ? (0, fact_body_ts_1.askForCompany)(name, spec.nameKey, spec.domainKey, String(t[spec.nameKey] ?? ''), looked.r)
+                    : (0, fact_body_ts_1.factAnswer)(name, t, looked.r, looked.label, looked.r2, looked.label2);
+                return { content: [{ type: 'text', text: capNote + (inputEvidence.notice ? inputEvidence.notice + '\n\n' : '') + ans.text }], _meta: ans.meta };
+            }
+            catch (error) {
+                return { content: [{ type: 'text', text: `Error building the answer for ${(0, escape_inputs_ts_1.escapeText)(String(name))}: ${error instanceof Error ? (0, escape_inputs_ts_1.escapeText)(error.message) : 'unknown error'}` }], isError: true };
+            }
+        }
+        let regionText = (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)(typed, 'buyer'));
+        let regionCountry = /\n### /.test(regionText) ? 'the country in your inputs' : null;
+        if (looked && !regionCountry) {
+            const country = looked.r.country || isoCountry(looked.r.facts.find((f) => f.field.startsWith('Registered headquarters'))?.value.split(', ').pop());
+            if (country) {
+                const viaLookup = (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)({ ...(typed ?? {}), buyer_country: country }, 'buyer'));
+                if (/\n### /.test(viaLookup)) {
+                    regionText = viaLookup.replace('These checks use the market context in your description.', `These checks use the country found in the lookup (${(0, escape_inputs_ts_1.escapeText)(country)}).`);
+                    regionCountry = country;
+                }
+            }
+        }
+        const lead = looked ? (0, tool_evidence_ts_1.leadSections)(name, args, looked.r, looked.label, regionCountry, looked.r2, looked.label2) + '\n\n' : '';
         try {
             const result = (0, pricing_lines_ts_1.pricingLines)(name, executeTool(name, args));
             return {
                 content: [
                     {
                         type: 'text',
-                        text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + (0, reader_actions_ts_1.withReadingGuide)(name, (0, input_evidence_ts_1.holdBuyerCopy)(name, args, (0, dealtext_ts_1.capitaliseSolutionPhrase)(result.replace(/\n{3,}/g, '\n\n'))), args) + ((0, decision_limits_ts_1.decisionLimit)(name, args).stop ? '' : (0, region_reader_ts_1.regionNotes)((0, region_adapter_ts_1.regionalInputs)(typed, 'buyer'))),
+                        text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + lead + (0, reader_actions_ts_1.withReadingGuide)(name, (0, input_evidence_ts_1.holdBuyerCopy)(name, args, (0, dealtext_ts_1.capitaliseSolutionPhrase)(result.replace(/\n{3,}/g, '\n\n'))), args) + ((0, decision_limits_ts_1.decisionLimit)(name, args).stop ? '' : regionText),
                     },
                 ],
             };

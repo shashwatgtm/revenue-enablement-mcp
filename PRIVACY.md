@@ -16,7 +16,8 @@ Revenue Enablement is built and run by Shashwat Ghosh, Helix GTM Consulting. Con
 ## How it is used and stored
 
 - The inputs are used once, inside that request, to build the answer. The web form and the MCP address are two small functions that call the same tool code.
-- Inputs and answers are not stored: there is no database, file storage or cache for them. Web and MCP answers are sent with `Cache-Control: no-store`.
+- Inputs and answers are not stored: there is no database or file storage for them. Web and MCP answers are sent with `Cache-Control: no-store`.
+- **Company lookups (draft of 4 December 2026, not yet published).** Each tool looks up the company you name (the buyer, prospect, account or competitor). To do that, the server sends that company's name or website domain, and nothing else you typed, to public sources: the company's own website (robots.txt is respected), Wikidata, the GLEIF legal entity register and, for US filers, SEC EDGAR. Private and local network addresses are never fetched. The lookup result (public company facts only) is kept in the function's memory for up to 10 minutes so a second call about the same company is faster; it is never written to disk. No personal data is looked up.
 - Our code does not log your inputs or the answers.
 - The page does not save what you type in your browser either. It is gone when you close or reload the page.
 - There are no accounts or advertising; Google Analytics runs in consent mode and sets no analytics cookies until the visitor selects Accept, Ahrefs Web Analytics sets no cookies, and the choice is kept in the browser (localStorage "helix-consent"). Visit analytics loads 1 second after the page and sends only the page path and the kind of lead (form thank-you page, Calendly click, email click or connect link click), never a form field, an email address, a tool input or a tool answer, in addition to the tool usage count below. Fonts are served from this site.
@@ -42,6 +43,8 @@ It never holds your inputs, the answer, your IP address or the full User-Agent. 
 - **Netlify** hosts the site and the functions, and stores the usage counts. Like any web host it processes each request, including your IP address, and keeps its own platform logs under its policy: [netlify.com/privacy](https://www.netlify.com/privacy/).
 - If you use an AI assistant, its provider (for example Anthropic for Claude) handles your conversation under its own policy.
 
+- **Public data sources** (company lookups only): the company's own website, Wikidata (Wikimedia Foundation), GLEIF and the US SEC receive the company name or domain in each lookup request, under their own terms.
+
 We do not sell or share data with anyone else.
 
 ## Retention and your rights
@@ -50,7 +53,7 @@ We keep no inputs or answers, so there is nothing of yours for us to find, corre
 
 ## Local version
 
-The npm package (@shashwatgtmalpha/revenue-enablement-mcp) runs entirely on your own computer and sends nothing to us.
+The npm package (@shashwatgtmalpha/revenue-enablement-mcp) runs on your own computer and sends nothing to us. Its company lookups go from your computer straight to the public sources listed above.
 
 ## Changes
 

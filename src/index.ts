@@ -9,7 +9,17 @@ import { regionalInputs } from './region-adapter.ts';
 import { readPriceComparison } from './price-comparison.ts';
 import { billingLine } from './verticals.ts';
 import { softwareAdvice, SOFTWARE_REFERRAL } from './software-policy.ts';
-import { roiScopeDecline } from './roi-scope.ts';
+import { LOOKUP_TOOLS, LOOKUP_DESCRIPTIONS, DROPPED_TOOLS, SERVER_INSTRUCTIONS, lookupFor, leadSections } from './tool-evidence.ts';
+import { factAnswer, askForCompany } from './fact-body.ts';
+import { lookupsOff } from './lookup.ts';
+// 4 Dec 2026 round 2: every text input is capped, so a pasted document cannot flood the answer.
+const MAX_INPUT_CHARS = 1500;
+function capDeep(v: unknown, hit: { n: number }): unknown {
+  if (typeof v === 'string') { if (v.length > MAX_INPUT_CHARS) { hit.n++; return v.slice(0, MAX_INPUT_CHARS); } return v; }
+  if (Array.isArray(v)) return v.slice(0, 50).map(x => capDeep(x, hit));
+  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v as Record<string, unknown>).slice(0, 60).map(([k, x]) => [k, capDeep(x, hit)]));
+  return v;
+}
 import { BUILD_PROFILE } from './build-profile.ts';
 import {reserveTools,isReserveTool,callReserveTool} from './reserve-tools.ts';
 import { attachWidgets } from './widget-layer.ts';
@@ -3600,9 +3610,12 @@ function executeDemoScriptBuilder(args: Record<string, unknown>): string {
 // =============================================================================
 
 export const SERVER_NAME = 'revenue-enablement-mcp';
-export const SERVER_VERSION = '1.2.33';
+export const SERVER_VERSION = '1.9.0';
 
-// Every tool only builds text from its inputs: no storage, no network, no side effects.
+const ISO_NAMES: Record<string, string> = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
+function isoCountry(code: string | undefined): string | undefined { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
+
+// Every kept tool looks up one company at call time from free public sources (src/lookup.ts). No storage of inputs, no side effects.
 const TOOL_TITLES: Record<string, string> = {
   "account_plan_builder": "Account Plan Builder",
   "deal_strategy_coach": "Deal Strategy Coach",
@@ -3629,7 +3642,7 @@ function withMeta<T extends { name: string }>(tool: T) {
   return {
     ...tool,
     title,
-    annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    annotations: { title, readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   };
 }
 
@@ -3731,10 +3744,29 @@ function checkRequiredInputs(name: string, args: Record<string, unknown> | undef
 
 for(const tool of Object.values(tools)){Object.assign((tool.inputSchema.properties ??= {}),decisionInputs(tool.name));tool.description+=decisionHelp(tool.name);}
 
+// 4 Dec 2026 uniqueness rebuild: every kept tool looks up a real company at call time (src/lookup.ts, src/tool-evidence.ts).
+// The two tools no lookup can change are taken out of this build's tool list.
+for (const dropped of DROPPED_TOOLS) delete (tools as Record<string, unknown>)[dropped];
+for (const [toolName, spec] of Object.entries(LOOKUP_TOOLS)) {
+  const tool = (tools as Record<string, Tool>)[toolName];
+  if (!tool) continue;
+  const props = ((tool.inputSchema as { properties?: Record<string, unknown> }).properties ??= {});
+  props[spec.nameKey] = { type: 'string', description: spec.nameDescription };
+  props[spec.domainKey] = { type: 'string', description: spec.domainDescription };
+  if (spec.secondDomainKey) props[spec.secondDomainKey] = { type: 'string', description: 'Website domain of the first competitor you name, for example "vanta.com". Optional. The tool also looks up that competitor\'s own pages and registry facts.' };
+  if (spec.tickerKey) props[spec.tickerKey] = { type: 'string', description: 'Optional stock ticker of the buyer if it is US listed, for example "FRSH". Used only to find its SEC EDGAR filings. Format is text.' };
+  const schema = tool.inputSchema as { required?: string[] };
+  schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
+  // the description is replaced, not prefixed: the old text described an inputs only tool
+  tool.description = LOOKUP_DESCRIPTIONS[toolName].trim();
+  if (toolName === 'discovery_question_bank') props.num_questions = { type: 'number', minimum: 5, maximum: 20, description: 'How many questions to write, 5 to 20 (default 12). The answer always gives exactly this many: questions tied to looked up facts first, then questions on your product area. Format is a JSON number. For example, 12.' };
+  if (toolName === 'email_sequence_generator') props.num_emails = { type: 'number', minimum: 1, maximum: 7, description: 'How many emails to write, 1 to 7 (default 3). Emails open on different looked up facts first; if fewer facts are found, the rest are built on the role and labelled so. Always writes exactly this many emails are written and the answer says why. Format is a JSON number. For example, 3.' };
+}
+
 export function createServer(): Server {
   const server = new Server(
     { name: SERVER_NAME, version: SERVER_VERSION },
-    { capabilities: { tools: {} } }
+    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS }
   );
 
   if (BUILD_PROFILE.profile !== "current") attachWidgets(server);
@@ -3748,7 +3780,11 @@ export function createServer(): Server {
     if (BUILD_PROFILE.profile === "wave" && isWaveTool(request.params.name)) return callWaveTool(request.params.name, request.params.arguments);
     // Run 20 round 1d (D086), the one choke point: every tools/call (stdio, hosted /mcp and /api/tools all come through here)
     // reaches a tool here. Run 40S (D6, safe by design): the input checks read the text as typed (hidden characters removed); then every text is escaped once, so nothing the caller typed can form markup in any answer. The words stay (src/escape-inputs.ts).
-    let typed = joinAbbreviations(cleanDeep(request.params.arguments)) as Record<string, unknown> | undefined;
+    const capHit = { n: 0 };
+    let typed = joinAbbreviations(cleanDeep(capDeep(request.params.arguments, capHit))) as Record<string, unknown> | undefined;
+    const capNote = capHit.n ? `${capHit.n} input${capHit.n === 1 ? ' was' : 's were'} longer than ${MAX_INPUT_CHARS.toLocaleString('en-US')} characters and ${capHit.n === 1 ? 'was' : 'were'} cut to that length.\n\n` : '';
+    // Round 4: "none" as the pricing guide's competitor is an answer (no rival named), not a missing value
+    if (request.params.name === 'pricing_negotiation_guide' && typed && typeof typed.competitor === 'string' && /^\s*(none|no(ne)?|n\/?a|nobody|no (named )?(competitor|rival|vendor)s?|status quo|do nothing)\s*\.?\s*$/i.test(typed.competitor)) typed = { ...typed, competitor: 'no named competitor' };
     const inputEvidence = guardInputs(typed, tools[request.params.name as keyof typeof tools]?.inputSchema);
     typed = inputEvidence.args as typeof typed;
     const problem = checkRequiredInputs(request.params.name, typed);
@@ -3761,9 +3797,36 @@ export function createServer(): Server {
 
     const advice = softwareAdvice(typed);
     if (advice) return { content: [{ type: 'text', text: advice }] };
-    // Owner decision, 13 Nov 2026: ROI cases for GTM and marketing investments only (src/roi-scope.ts).
-    const outOfScope = roiScopeDecline(name, typed);
-    if (outOfScope) return { content: [{ type: 'text', text: outOfScope }] };
+    // 4 Dec 2026: the GTM only scope refusal for ROI cases is removed (blind test R2): any B2B seller's case is in scope.
+
+    // 4 Dec 2026 uniqueness rebuild: the company lookup runs before the tool, on every call of a kept tool.
+    const looked = await lookupFor(name, (typed ?? {}) as Record<string, unknown>);
+    // Round 2: with lookups on, the answer is built from the facts themselves (src/fact-body.ts), not a template.
+    if (looked && !lookupsOff()) {
+      const spec = LOOKUP_TOOLS[name];
+      const t = (typed ?? {}) as Record<string, unknown>;
+      const named = looked.r.sources.some((x) => x.state !== 'skipped');
+
+      try {
+        // round 5: the deal coach always answers; an unnamed buyer gets the strategy from the inputs ("unnamed fintech" and "Unnamed Series B fintech" alike)
+        const ans = !named && name !== 'deal_strategy_coach' && !looked.noRival
+          ? askForCompany(name, spec.nameKey, spec.domainKey, String(t[spec.nameKey] ?? ''), looked.r)
+          : factAnswer(name, t, looked.r, looked.label, looked.r2, looked.label2);
+        return { content: [{ type: 'text', text: capNote + (inputEvidence.notice ? inputEvidence.notice + '\n\n' : '') + ans.text }], _meta: ans.meta };
+      } catch (error) {
+        return { content: [{ type: 'text', text: `Error building the answer for ${escapeText(String(name))}: ${error instanceof Error ? escapeText(error.message) : 'unknown error'}` }], isError: true };
+      }
+    }
+    let regionText = regionNotes(regionalInputs(typed, 'buyer'));
+    let regionCountry: string | null = /\n### /.test(regionText) ? 'the country in your inputs' : null;
+    if (looked && !regionCountry) {
+      const country = looked.r.country || isoCountry(looked.r.facts.find((f) => f.field.startsWith('Registered headquarters'))?.value.split(', ').pop());
+      if (country) {
+        const viaLookup = regionNotes(regionalInputs({ ...(typed ?? {}), buyer_country: country }, 'buyer'));
+        if (/\n### /.test(viaLookup)) { regionText = viaLookup.replace('These checks use the market context in your description.', `These checks use the country found in the lookup (${escapeText(country)}).`); regionCountry = country; }
+      }
+    }
+    const lead = looked ? leadSections(name, args as Record<string, unknown>, looked.r, looked.label, regionCountry, looked.r2, looked.label2) + '\n\n' : '';
 
 
     try {
@@ -3772,7 +3835,7 @@ export function createServer(): Server {
         content: [
           {
             type: 'text',
-            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionNotes(regionalInputs(typed, 'buyer'))),
+            text: inputEvidence.notice + (inputEvidence.notice ? '\n\n' : '') + lead + withReadingGuide(name, holdBuyerCopy(name, args, capitaliseSolutionPhrase(result.replace(/\n{3,}/g, '\n\n'))), args as Record<string,unknown>) + (decisionLimit(name, args as Record<string, unknown>).stop ? '' : regionText),
           },
         ],
       };

@@ -6,7 +6,7 @@
 // Fetched text is untrusted data. It is cleaned, clipped, escaped by the caller, and never read as instructions.
 // Nothing is stored apart from a 10 minute in memory cache per instance (no disk, no user data).
 
-export type SourceId = 'website' | 'wikidata' | 'gleif' | 'gdelt' | 'sec' | 'jobs' | 'github' | 'register';
+export type SourceId = 'website' | 'wikidata' | 'gleif' | 'gdelt' | 'sec' | 'jobs' | 'github' | 'register' | 'wikipedia';
 export type SourceState = 'found' | 'not_found' | 'unavailable' | 'skipped';
 export interface SourceStatus { id: SourceId; name: string; state: SourceState; detail: string; url?: string; fetched_at: string; }
 export interface Fact { field: string; value: string; source: SourceId; source_name: string; source_url: string; fetched_at: string; as_of?: string; }
@@ -50,6 +50,7 @@ export const SOURCE_NAMES: Record<SourceId, string> = {
   jobs: 'Public job board (Greenhouse, Lever, Ashby, Workable or SmartRecruiters)',
   github: 'GitHub organisation (public repositories)',
   register: 'National company register (France: recherche-entreprises.api.gouv.fr)',
+  wikipedia: 'Wikipedia article (infobox and opening paragraph)',
 };
 
 const nowIso = () => new Date().toISOString();
@@ -62,7 +63,7 @@ export class Deadline { end: number; constructor(ms: number) { this.end = Date.n
 
 // Fixed public APIs are fetched as is. Any other host (a company website the user named) must resolve to public
 // addresses only, and redirects are followed by hand so they cannot leave the company's own site.
-const API_HOST = /(^|\.)(wikidata\.org|gleif\.org|sec\.gov|gdeltproject\.org|boards-api\.greenhouse\.io|api\.lever\.co|api\.ashbyhq\.com|apply\.workable\.com|myworkdayjobs\.com|api\.smartrecruiters\.com|api\.github\.com|recherche-entreprises\.api\.gouv\.fr)$/i;
+const API_HOST = /(^|\.)(wikidata\.org|gleif\.org|sec\.gov|gdeltproject\.org|boards-api\.greenhouse\.io|api\.lever\.co|api\.ashbyhq\.com|apply\.workable\.com|myworkdayjobs\.com|api\.smartrecruiters\.com|api\.github\.com|recherche-entreprises\.api\.gouv\.fr|en\.wikipedia\.org)$/i;
 export function privateIp(ip: string): boolean {
   const v = ip.toLowerCase().replace(/^::ffff:/, '');
   const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(v);
@@ -257,7 +258,7 @@ const DATE_TXT = /\b((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-
 const EXCH_LONG = String.raw`London Stock Exchange|Australian Securities Exchange|National Stock Exchange of India|Bombay Stock Exchange|Toronto Stock Exchange|TSX Venture Exchange|Euronext(?: Paris| Amsterdam| Brussels| Dublin| Lisbon| Oslo| Growth| Milan)?|SIX Swiss Exchange|Hong Kong Stock Exchange|Stock Exchange of Hong Kong|Singapore Exchange|Frankfurt Stock Exchange|Deutsche B[\u00f6o]rse|Nasdaq (?:Stockholm|Copenhagen|Helsinki|First North(?: Growth Market)?|Nordic|Tallinn|Riga|Vilnius|Iceland)|Oslo B[\u00f8o]rs|Johannesburg Stock Exchange|Tokyo Stock Exchange|Korea Exchange|Borsa Italiana|Bolsa de Madrid|Warsaw Stock Exchange|Tel Aviv Stock Exchange|Bursa Malaysia|Indonesia Stock Exchange|Stock Exchange of Thailand|Philippine Stock Exchange|Saudi Exchange|Dubai Financial Market|Abu Dhabi Securities Exchange|Nairobi Securities Exchange|Nigerian Exchange|Egyptian Exchange|Casablanca Stock Exchange|NZX Main Board|AIM market|Alternative Investment Market|New York Stock Exchange|Nasdaq Global (?:Select )?Market|Nasdaq Capital Market`;
 const EXCH_CODE = String.raw`LSE|AIM|ASX|NSE|BSE|TSX|TSXV|SIX|HKEX|SEHK|SGX|XETRA|FWB|ETR|OMXS|OMXC|OMXH|JSE|TYO|KRX|KOSDAQ|KOSPI|BIT|BME|WSE|GPW|TASE|TLV|MYX|KLSE|IDX|PSE|TADAWUL|DFM|ADX|NGX|EGX|NZX|EPA|AMS|EBR|ELI|BVMF|BMV|NYSE|NASDAQ|Nasdaq`;
 const LIST_VERB = new RegExp(String.raw`\b(?:listed on|listing on|quoted on|traded on|trades on|admitted to trading on|shares (?:are|were) (?:listed|traded|quoted) on)\s+(?:the\s+)?(${EXCH_LONG}|${EXCH_CODE})\b`, 'g');
-const LIST_TICK = new RegExp(String.raw`\b(${EXCH_CODE})\s?:\s?([A-Z][A-Z0-9.]{0,9})\b`, 'g');
+const LIST_TICK = new RegExp(String.raw`\b(${EXCH_CODE})\s?:\s?([A-Z][A-Z0-9.]{0,9}|\d{6})\b`, 'g');
 const RESULTS_EVT = /\b(?:(?:half[- ]year|interim|annual|full[- ]year|preliminary|first[- ]quarter|second[- ]quarter|third[- ]quarter|fourth[- ]quarter|Q[1-4]|quarterly|H[12]|FY ?\d{2,4})\b[^.]{0,60}\b(?:results|report|trading update|earnings)\b|annual general meeting|\bAGM\b|trading update)/i;
 function listingsIn(text: string): { exchange: string; ticker: string; text: string }[] {
   const out: { exchange: string; ticker: string; text: string }[] = [];
@@ -466,7 +467,7 @@ async function readWebsite(domain: string, kinds: string[], deadline: Deadline):
 }
 
 // ---------- Wikidata ----------
-type WdEntity = { id: string; labels?: Record<string, { value: string }>; descriptions?: Record<string, { value: string }>; claims?: Record<string, WdClaim[]>; modified?: string };
+type WdEntity = { id: string; sitelinks?: Record<string, { title: string }>; labels?: Record<string, { value: string }>; descriptions?: Record<string, { value: string }>; claims?: Record<string, WdClaim[]>; modified?: string };
 type WdClaim = { mainsnak: { datavalue?: { value: unknown } }; qualifiers?: Record<string, { datavalue?: { value: unknown } }[]>; rank?: string };
 const WD_API = 'https://www.wikidata.org/w/api.php';
 function claimVals(e: WdEntity, p: string): WdClaim[] { return (e.claims?.[p] || []).filter(c => c.rank !== 'deprecated' && c.mainsnak.datavalue); }
@@ -478,7 +479,7 @@ const normName = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u03
 
 const LEGAL_FORM = new Set(['inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'ltd', 'limited', 'llc', 'llp', 'plc', 'gmbh', 'ag', 'sa', 'sas', 'sarl', 'bv', 'nv', 'pvt', 'private', 'pte', 'pty', 'oy', 'ab', 'as', 'spa', 'srl', 'kk', 'tbk', 'pt', 'fze', 'fzco', 'fz', 'llc-fz', 'the']);
 export const normStrict = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[.,'’"()&/]/g, ' ').split(/\s+/).filter(w => w && !LEGAL_FORM.has(w)).join(' ');
-interface WdOut { cands?: Cand[]; status: SourceStatus; facts: Fact[]; cik?: string; lei?: string; country?: string; industry?: string; website?: string; ticker?: string; candidates: string[]; by?: 'website' | 'name'; city?: string; label?: string }
+interface WdOut { cands?: Cand[]; status: SourceStatus; facts: Fact[]; cik?: string; lei?: string; country?: string; industry?: string; website?: string; ticker?: string; candidates: string[]; by?: 'website' | 'name'; city?: string; label?: string; wikiTitle?: string; qid?: string }
 async function readWikidata(name: string, domain: string, deadline: Deadline): Promise<WdOut> {
   const fetched_at = nowIso();
   const base = { id: 'wikidata' as const, name: SOURCE_NAMES.wikidata, fetched_at };
@@ -508,24 +509,44 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
       if (exact.length === 1) pick = exact[0];
       else if (exact.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one Wikidata item named ${name}; give the company website domain to choose` }, facts: [], candidates, cands };
     }
-    if (!pick) return { status: { ...base, state: 'not_found', detail: domain ? `no Wikidata item lists ${domain} as its official website` : `no Wikidata company item matches ${name} exactly; give the company website domain to pick the right one` }, facts: [], candidates, cands };
+    // round 7: an item that is a stock exchange, a brand, a product or a website is not the company, even when it lists the
+    // company's website (nasdaq.com is the website of the exchange as well as of Nasdaq, Inc.). The company that operates it is used instead.
+    const NOT_CO = new Set(['Q11691', 'Q431289', 'Q2424752', 'Q35127']);
+    const nonCo = (x: WdEntity) => claimVals(x, 'P31').some(c => NOT_CO.has(qid(c.mainsnak.datavalue?.value))) || /\b(stock exchange|securities exchange|stock market)\b/i.test(String(x.descriptions?.en?.value || ''));
+    let viaOperator = '';
+    if (pick && nonCo(pick)) {
+      const bad = pick;
+      const sib = list.find(x => x !== bad && !nonCo(x) && !human(x) && (company(x) || claimVals(x, 'P856').length > 0) && (site(x).some(h => domain && (h === domain || h.endsWith('.' + domain) || domain.endsWith('.' + h))) || isExact(x)));
+      if (sib) pick = sib;
+      else {
+        const hop = [...claimVals(bad, 'P137'), ...claimVals(bad, 'P749')].map(c => qid(c.mainsnak.datavalue?.value)).filter(Boolean)[0];
+        pick = undefined;
+        if (hop) {
+          const h = (await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${hop}&props=labels|descriptions|claims|info&languages=en|mul&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null }))).json?.entities?.[hop];
+          if (h && !human(h) && !nonCo(h)) { pick = h; viaOperator = `; the item that lists the website is ${bad.id}, ${cleanText(String(bad.descriptions?.en?.value || 'not a company'))}, so its operator was used`; }
+        }
+      }
+    }
+    if (!pick) return { status: { ...base, state: 'not_found', detail: domain ? `no Wikidata company item lists ${domain} as its official website` : `no Wikidata company item matches ${name} exactly; give the company website domain to pick the right one` }, facts: [], candidates, cands };
     const e = pick;
     const url = `https://www.wikidata.org/wiki/${e.id}`;
     const as_of = e.modified ? dayOf(e.modified) : undefined;
     const refIds = new Set<string>();
-    for (const p of ['P31', 'P452', 'P17', 'P159', 'P749', 'P355', 'P414', 'P1454', 'P127']) for (const c of claimVals(e, p)) { const q = qid(c.mainsnak.datavalue?.value); if (q) refIds.add(q); }
+    for (const p of ['P31', 'P452', 'P17', 'P159', 'P749', 'P355', 'P414', 'P1454', 'P127', 'P1366']) for (const c of claimVals(e, p)) { const q = qid(c.mainsnak.datavalue?.value); if (q) refIds.add(q); }
     for (const c of claimVals(e, 'P2139')) { const u = String((c.mainsnak.datavalue?.value as { unit?: string })?.unit || ''); const q = /Q\d+$/.exec(u)?.[0]; if (q) refIds.add(q); }
     const labels: Record<string, string> = {};
+    refIds.add(e.id);
     const idList = [...refIds].slice(0, 50);
+    let wikiTitle = '';
     if (idList.length) {
       // round 6: labels alone for every referenced item (claims of exchanges and countries are large and made the call time out);
       // claims only for owners and parents, to leave out people
       const ownerIds = [...new Set(['P749', 'P127', 'P355'].flatMap(p => claimVals(e, p).map(c => qid(c.mainsnak.datavalue?.value)).filter(Boolean)))].slice(0, 25);
       const [lab, own] = await Promise.all([
-        getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${idList.join('|')}&props=labels&languages=en|mul&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null })),
+        getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${idList.join('|')}&props=labels|sitelinks&sitefilter=enwiki&languages=en|mul&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null })),
         ownerIds.length ? getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${ownerIds.join('|')}&props=claims&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null })) : Promise.resolve({ status: 0, json: null }),
       ]);
-      for (const [id, ent] of Object.entries(lab.json?.entities || {})) labels[id] = (ent.labels?.en?.value || ent.labels?.mul?.value) || id;
+      for (const [id, ent] of Object.entries(lab.json?.entities || {})) { labels[id] = (ent.labels?.en?.value || ent.labels?.mul?.value) || id; if (id === e.id) wikiTitle = ent.sitelinks?.enwiki?.title || ''; }
       // a person never appears: owners, parents or units that are humans (P31 = Q5) are left out; if that check could not be read, owners are left out
       for (const id of ownerIds) { const ent = own.json?.entities?.[id]; if (!ent || claimVals(ent, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5')) labels[id] = ''; }
     }
@@ -538,12 +559,20 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     add('Headquarters (city)', L('P159', 1).join(''));
     const inc = claimVals(e, 'P571').map(c => wdTime(c.mainsnak.datavalue?.value)).filter(Boolean)[0];
     add('Founded', inc || '');
-    add('Parent organisation', L('P749', 2).join(', '));
+    // round 7: a parent that is the company itself (same item or same name) is never printed
+    const ownKey = normStrict((e.labels?.en?.value || e.labels?.mul?.value) || '');
+    const notSelf = (c: WdClaim) => qid(c.mainsnak.datavalue?.value) !== e.id && normStrict(labels[qid(c.mainsnak.datavalue?.value)] || '') !== ownKey;
+    add('Parent organisation', claimVals(e, 'P749').filter(notSelf).map(c => labels[qid(c.mainsnak.datavalue?.value)]).filter(Boolean).slice(0, 2).join(', '));
     const subs = L('P355', 15);
     if (subs.length) add('Subsidiaries listed', `${subs.length}${claimVals(e, 'P355').length > 15 ? '+' : ''}: ${subs.join(', ')}`);
     const live = (c: WdClaim) => !c.qualifiers?.P582?.length;
     const ex = claimVals(e, 'P414').filter(live).map(c => { const t = c.qualifiers?.P249?.[0]?.datavalue?.value; return `${labels[qid(c.mainsnak.datavalue?.value)] || ''}${t ? ' (' + String(t) + ')' : ''}`; }).filter(x => x.trim()).slice(0, 2);
     add('Stock exchange listing', ex.join(', '));
+    // round 7: every listing Wikidata holds has an end date, so the company is no longer listed there
+    const endedL = claimVals(e, 'P414').filter(c => !live(c));
+    if (!ex.length && endedL.length) { const c0 = endedL[0]; const t = c0.qualifiers?.P249?.[0]?.datavalue?.value; const dt = wdTime(c0.qualifiers?.P582?.[0]?.datavalue?.value); add('Listing ended', `${labels[qid(c0.mainsnak.datavalue?.value)] || 'a stock exchange'}${t ? ' (' + String(t) + ')' : ''}${dt ? ', until ' + dt : ''}`, dt || undefined); }
+    const gone = claimVals(e, 'P576').map(c => wdTime(c.mainsnak.datavalue?.value)).filter(Boolean)[0];
+    if (gone) add('Dissolved or merged', `${gone}${L('P1366', 1)[0] ? '; replaced by ' + L('P1366', 1)[0] : ''}`, gone);
     // only a US exchange ticker is used to find SEC filings; a London or Mumbai ticker can belong to another US company
     const ticker = claimVals(e, 'P414').filter(live).filter(c => /new york stock exchange|nasdaq|nyse/i.test(labels[qid(c.mainsnak.datavalue?.value)] || '')).map(c => c.qualifiers?.P249?.[0]?.datavalue?.value).filter(Boolean).map(String)[0];
     const pit = (c: WdClaim) => wdTime(c.qualifiers?.P585?.[0]?.datavalue?.value);
@@ -557,8 +586,78 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     add('Official website', website || '');
     const cik = claimVals(e, 'P5531').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
     const lei = claimVals(e, 'P1278').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
-    return { status: { ...base, state: 'found', detail: `matched ${e.id}${domain ? ' by official website' : ' by exact name'}; item last edited ${as_of || 'date not given'}`, url }, facts, cik, lei, country: L('P17', 1)[0], industry: L('P452', 1)[0], website, ticker, candidates: [], cands: cands.filter(c => c.qid !== e.id), by: domain ? 'website' : 'name', city: L('P159', 1)[0], label: (e.labels?.en?.value || e.labels?.mul?.value) || '' };
+    return { status: { ...base, state: 'found', detail: `matched ${e.id}${domain ? ' by official website' : ' by exact name'}${viaOperator}; item last edited ${as_of || 'date not given'}`, url }, facts, cik, lei, country: L('P17', 1)[0], industry: L('P452', 1)[0], website, ticker, candidates: [], cands: cands.filter(c => c.qid !== e.id), by: domain ? 'website' : 'name', city: L('P159', 1)[0], label: (e.labels?.en?.value || e.labels?.mul?.value) || '', wikiTitle: wikiTitle || undefined, qid: e.id };
   } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [], candidates: [], cands: [] }; }
+}
+
+// ---------- Wikipedia (round 7) ----------
+// The article of the company Wikidata matched (its English sitelink): the infobox says who owns it, whether it was acquired or
+// delisted, and where its shares trade. Used for owners, delisting and listing when the other sources are silent. People are never used.
+const EX_TEMPLATE: Record<string, string> = { nse: 'National Stock Exchange of India', bse: 'BSE (Bombay Stock Exchange)', lse: 'London Stock Exchange', aim: 'AIM (London)', asx: 'Australian Securities Exchange', nyse: 'New York Stock Exchange', nasdaq: 'Nasdaq', tsx: 'Toronto Stock Exchange', tsxv: 'TSX Venture Exchange', sgx: 'Singapore Exchange', hkex: 'Hong Kong Stock Exchange', sehk: 'Hong Kong Stock Exchange', tyo: 'Tokyo Stock Exchange', tse: 'Tokyo Stock Exchange', euronext: 'Euronext', fwb: 'Frankfurt Stock Exchange', etr: 'Xetra', xetra: 'Xetra', six: 'SIX Swiss Exchange', jse: 'Johannesburg Stock Exchange', tase: 'Tel Aviv Stock Exchange', krx: 'Korea Exchange', nzx: 'NZX', bme: 'Bolsa de Madrid', bit: 'Borsa Italiana', 'nasdaq stockholm': 'Nasdaq Stockholm', 'nasdaq copenhagen': 'Nasdaq Copenhagen', 'nasdaq helsinki': 'Nasdaq Helsinki', 'nyse american': 'NYSE American', otcqx: 'OTCQX', otcqb: 'OTCQB', bursa: 'Bursa Malaysia', idx: 'Indonesia Stock Exchange', set: 'Stock Exchange of Thailand', tadawul: 'Saudi Exchange' };
+function wikiClean(v: string): string {
+  return v.replace(/<!--[\s\S]*?-->/g, ' ').replace(/<ref[^>]*\/>/gi, ' ').replace(/<ref[\s\S]*?<\/ref>/gi, ' ')
+    .replace(/\{\{\s*(?:cite|citation)[^{}]*\}\}/gi, ' ').replace(/\{\{\s*(?:ubl|unbulleted list|plainlist|flatlist|hlist|bulleted list|small|nowrap)\s*\|/gi, ' ')
+    .replace(/\{\{[^{}]*\}\}/g, ' ').replace(/\[\[(?:[^\]|]*\|)?([^\]]+)\]\]/g, '$1').replace(/'{2,}/g, '').replace(/<[^>]+>/g, ' ').replace(/[{}|]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+const wikiLinks = (v: string): string[] => [...v.replace(/<ref[\s\S]*?<\/ref>/gi, ' ').matchAll(/\[\[([^\]|#]+)(?:\|[^\]]*)?\]\]/g)].map(m => m[1].trim()).filter(t => t && !/^(File|Image|Category|Help|Wikipedia):/i.test(t));
+export function wikiInfobox(wt: string): { fields: Record<string, string>; after: string } | null {
+  const m = /\{\{\s*Infobox\s+(?:company|organi[sz]ation|bank|airline|newspaper|software|website)\b/i.exec(wt);
+  if (!m) return null;
+  let depth = 0, end = -1;
+  for (let i = m.index; i < wt.length - 1; i++) { const two = wt.slice(i, i + 2); if (two === '{{') { depth++; i++; } else if (two === '}}') { depth--; i++; if (depth === 0) { end = i + 1; break; } } }
+  if (end < 0) return null;
+  const body = wt.slice(m.index + m[0].length, end - 2).replace(/<ref[\s\S]*?<\/ref>/gi, ' ').replace(/<ref[^>]*\/>/gi, ' ');
+  const fields: Record<string, string> = {};
+  for (const part of body.split(/\n\s*\|\s*(?=[A-Za-z_ ]+\s*=)/)) { const k = /^\s*([A-Za-z_ ]+?)\s*=\s*([\s\S]*)$/.exec(part); if (k) fields[k[1].trim().toLowerCase().replace(/\s+/g, '_')] = k[2].trim(); }
+  return { fields, after: wt.slice(end) };
+}
+export function wikiListings(v: string): string[] {
+  const out: string[] = [];
+  for (const t of v.matchAll(/\{\{\s*([A-Za-z ]{2,18}?)\s*\|\s*([A-Z0-9][A-Za-z0-9.&-]{0,11})(?:\s*\|\s*([A-Za-z ]+))?\s*\}\}/g)) { const ex = EX_TEMPLATE[t[1].trim().toLowerCase()]; if (ex) out.push(`${ex} (${t[2]})`); }
+  for (const t of v.matchAll(/\[\[([^\]|]*(?:Exchange|NYSE|Nasdaq|NASDAQ|Euronext|Bourse)[^\]|]*)(?:\|[^\]]*)?\]\]\s*[:,]?\s*(?:\[\[[^\]|]*\|)?([A-Z0-9]{1,10})\b/g)) out.push(`${t[1].trim()} (${t[2]})`);
+  return [...new Set(out)].slice(0, 3);
+}
+async function readWikipedia(title: string, deadline: Deadline): Promise<{ status: SourceStatus; facts: Fact[] }> {
+  const fetched_at = nowIso();
+  const base = { id: 'wikipedia' as const, name: SOURCE_NAMES.wikipedia, fetched_at };
+  try {
+    const url = `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+    const r = await getJson<{ query?: { pages?: { missing?: boolean; revisions?: { timestamp?: string; slots?: { main?: { content?: string } } }[] }[] } }>(`https://en.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content|timestamp&rvslots=main&rvsection=0&titles=${encodeURIComponent(title)}&redirects=1&format=json&formatversion=2&origin=*`, deadline, UA, 3500);
+    const rev = r.json?.query?.pages?.[0]?.revisions?.[0];
+    const wt = rev?.slots?.main?.content || '';
+    if (!wt) return { status: { ...base, state: 'not_found', detail: `the article ${title} could not be read`, url }, facts: [] };
+    const as_of = rev?.timestamp ? dayOf(rev.timestamp) : undefined;
+    const ib = wikiInfobox(wt);
+    const facts: Fact[] = [];
+    const add = (field: string, value: string) => { if (value) facts.push({ field, value, source: 'wikipedia', source_name: SOURCE_NAMES.wikipedia, source_url: url, fetched_at, as_of }); };
+    const lead = wikiClean((ib ? ib.after : wt).slice(0, 1800)).slice(0, 900);
+    const f = ib?.fields || {};
+    // owner: the infobox parent or owner field, else a clear phrase in the opening sentences
+    let ownerTitles = [...wikiLinks(f.parent || ''), ...wikiLinks(f.owner || '')].slice(0, 2);
+    if (!ownerTitles.length) { const raw = (ib ? ib.after : wt).slice(0, 1800); const m = /\b(?:is|was|became|are)\b[^.\[\]]{0,140}?\b(?:owned by|a subsidiary of|a division of|a wholly[- ]owned subsidiary of|a brand of|acquired by|taken private by|a portfolio company of)\s+(?:the\s+)?\[\[([^\]|#]+)/i.exec(raw.replace(/<ref[\s\S]*?<\/ref>/gi, ' ')); if (m) ownerTitles = [m[1].trim()]; }
+    const fate = wikiClean(f.fate || '');
+    if (!ownerTitles.length && /\b(acquired|taken private|bought)\b/i.test(fate)) ownerTitles = wikiLinks(f.fate || '').slice(0, 1);
+    // a person is never named: each owner title is checked in Wikidata and dropped if it is a human or cannot be checked
+    const owners: string[] = [];
+    await Promise.all(ownerTitles.map(async t => {
+      const w = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&sites=enwiki&titles=${encodeURIComponent(t)}&props=claims|labels&languages=en&format=json&origin=*`, deadline, UA, 3000).catch(() => ({ status: 0, json: null }));
+      const ent = Object.values(w.json?.entities || {}).find(x => x.id && /^Q\d+$/.test(x.id));
+      if (!ent || claimVals(ent, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5')) return;
+      owners.push(cleanText((ent.labels?.en?.value) || t));
+    }));
+    const own = [...new Set(owners)].slice(0, 2);
+    const ended = /\b(acquired|taken private|delisted|merged|dissolved|liquidat\w*|bankrupt\w*|ceased)\b/i.test(fate) || Boolean(f.defunct && wikiClean(f.defunct)) || /\b(?:was|were|has been|had been) (?:acquired|taken private|delisted|bought out)\b/i.test(lead.slice(0, 600));
+    // an article that gives a private company type and an owner, with no stock listing in its infobox, says the company is private now
+    const typ = wikiClean(f.type || '');
+    const privNow = !ended && own.length > 0 && /\bprivate\b/i.test(typ) && !/\bpublic\b/i.test(typ) && !(f.traded_as && wikiListings(f.traded_as).length);
+    if (own.length) add('Owner (Wikipedia)', own.join(', '));
+    if (privNow) add('Delisting (Wikipedia)', clip(`its infobox gives the company type as "${cleanText(typ)}" and the owner as ${own.join(', ')}, with no stock listing`, 200));
+    if (ended) { const ev = fate || (/[^.]*\b(?:acquired|taken private|delisted|bought out)\b[^.]*\./i.exec(lead)?.[0] || '').trim(); add('Delisting (Wikipedia)', clip(cleanText(ev || 'the article says the company was acquired, taken private or delisted'), 200)); }
+    const tl = f.traded_as ? wikiListings(f.traded_as) : [];
+    if (tl.length && !ended) add('Stock listing (Wikipedia)', tl.join('; '));
+    const used = [own.length ? 'owner' : '', ended || privNow ? 'delisting' : '', tl.length && !ended ? 'listing' : ''].filter(Boolean);
+    return { status: { ...base, state: used.length ? 'found' : 'not_found', detail: used.length ? `the article "${cleanText(title)}", last edited ${as_of || 'date not given'}: ${used.join(', ')} read from its ${ib ? 'infobox and opening paragraph' : 'opening paragraph'}` : `the article "${cleanText(title)}" names no owner, delisting or listing${ib ? ' in its infobox' : ' and has no company infobox'}`, url }, facts };
+  } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] }; }
 }
 
 // ---------- GLEIF ----------
@@ -610,6 +709,12 @@ async function readGleif(name: string, wdP: Promise<WdOut>, deadline: Deadline, 
     const hq = a.entity.headquartersAddress || a.entity.legalAddress;
     add('Registered headquarters (city, country)', [hq?.city, hq?.country].filter(Boolean).join(', '));
     add('Entity status', `${a.entity.status || 'not given'}; LEI registration ${a.registration.status || 'not given'}${a.registration.initialRegistrationDate ? ', first registered ' + dayOf(a.registration.initialRegistrationDate) : ''}`);
+    // round 7: the ultimate parent the entity itself reports to GLEIF (accounting consolidation); a record of the same name is not a parent
+    if (deadline.left() > 1500) {
+      const up = await getJson<{ data?: GleifRec }>(`https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(a.lei)}/ultimate-parent`, deadline, undefined, 2500).catch(() => ({ status: 0, json: null }));
+      const pn = up.json?.data?.attributes?.entity?.legalName?.name;
+      if (pn && up.json?.data?.attributes?.lei !== a.lei && normStrict(pn) !== normStrict(a.entity.legalName.name) && !/\b(trust|fund|nominee)\b/i.test(pn)) facts.push({ field: 'Ultimate parent (GLEIF)', value: `${cleanText(pn)} (LEI ${up.json?.data?.attributes?.lei})`, source: 'gleif', source_name: SOURCE_NAMES.gleif, source_url: `https://search.gleif.org/#/record/${up.json?.data?.attributes?.lei}`, fetched_at, as_of: up.json?.data?.attributes?.registration?.lastUpdateDate ? dayOf(up.json.data.attributes.registration.lastUpdateDate) : as_of });
+    }
     const others = recs.length - 1;
     return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${how}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
   } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] }; }
@@ -707,6 +812,7 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
     let secCand: string[] = [];
     let tie = '';
     let exactOne = false;
+    let edgarName = false;
     let assumed = '';
     let secCands: Cand[] = [];
     if (!cik) {
@@ -722,9 +828,18 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
       secCands = pool.slice(0, 4).map(r => ({ label: cleanText(r.title), desc: `US SEC registrant, ticker ${r.ticker}`, cik: r.cik, ticker: r.ticker, exact: byN.some(x => x.cik === r.cik), from: 'SEC EDGAR' }));
       exactOne = byN.length === 1;
       if (!byT && pool.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one SEC registrant has a name starting ${name}: ${cands.join('; ')}; none is used without the domain or ticker` }, facts: [], filings: [], candidates: cands, cands: secCands };
-      const hit = byT || pool[0];
+      let hit = byT || pool[0];
+      // round 7: the ticker list drops names that were bought or delisted. EDGAR's own company name search still holds them,
+      // so an exact name match there (one registrant only) is read, and the tie rules below still apply
+      let viaEdgar = false;
+      if (!hit && n.length >= 3) {
+        const old = await edgarByName(brandOf(name), deadline).catch(() => [] as { cik: string; entity: string }[]);
+        if (old.length === 1) { hit = { cik: old[0].cik, ticker: '', title: old[0].entity }; viaEdgar = true; exactOne = true; secCands = [{ label: cleanText(old[0].entity), desc: 'US SEC registrant (not in the current ticker list)', cik: old[0].cik, exact: true, from: 'SEC EDGAR' }]; }
+        else if (old.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one SEC registrant is named ${name} in EDGAR's name search; none is used without the domain or ticker` }, facts: [], filings: [] };
+      }
       if (hit && !byT) nameOnly = true;
-      if (!hit) return { status: { ...base, state: 'not_found', detail: `no exact name match in the SEC EDGAR company list for ${name}${ticker ? ` or ticker ${ticker}` : ''} (EDGAR lists US listed and US registered companies; give the ticker if it is listed)` }, facts: [], filings: [] };
+      if (viaEdgar) edgarName = true;
+      if (!hit) return { status: { ...base, state: 'not_found', detail: `no exact name match in the SEC EDGAR company list or its name search for ${name}${ticker ? ` or ticker ${ticker}` : ''} (EDGAR lists US listed and US registered companies; give the ticker if it is listed)` }, facts: [], filings: [] };
       cik = hit.cik;
       if (nameOnly) secCand = cands;
     }
@@ -733,6 +848,14 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
     let [sub, ...con] = await subFor(cik) as [{ status: number; json: any }, ...{ status: number; json: { units?: { USD?: SecUnit[] } } | null }[]];
     if (!sub.json) return { status: { ...base, state: 'unavailable', detail: sub.status === 403 ? 'SEC refused the request (HTTP 403)' : `HTTP ${sub.status}` }, facts: [], filings: [] };
     let s = sub.json;
+    // round 7: an American depositary receipt record (name ending /ADR, or only F-6 depositary filings) is not the company:
+    // its year end, filings and facts belong to the depositary, so nothing from it is used
+    {
+      const fm: string[] = s.filings?.recent?.form || [];
+      if (/(\/ADR\b|\bADR\b|\bADS\b|american depositary|\bdepositary\b)/i.test(String(s.name || '')) || (fm.length > 0 && fm.some(f => /^F-6/.test(f)) && !fm.some(f => /^(10-K|10-Q|20-F|40-F|6-K|8-K|S-1|F-1|F-3|F-4)/.test(f)))) {
+        return { status: { ...base, state: 'not_found', detail: `${cleanText(s.name)} (CIK ${cik}) is an American depositary receipt record, not the company itself, so nothing from it is used: its fiscal year end and filings belong to the depositary, and the company's own annual report states its year end` }, facts: [], filings: [] };
+      }
+    }
     if (nameOnly) {
       const site = normaliseDomain(String(s.website || ''));
       const siteOk = Boolean(domain && site && (site === domain || site.endsWith('.' + domain) || domain.endsWith('.' + site)));
@@ -749,8 +872,10 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
       const usState = /^(A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])$/.test(st);
       const conflict = Boolean(wd.country) && !/united states/i.test(wd.country || '') && usState;
       const recentForms = (s.filings?.recent?.form || []).map((f: string, i: number) => ({ f, d: s.filings?.recent?.filingDate[i] || '' })).filter((x: { f: string; d: string }) => /^(10-K|10-Q|8-K|20-F|S-1|6-K)$/.test(x.f) && Date.now() - Date.parse(x.d) < 730 * 86400000).length;
-      const domainOk = !siteOk && !cityOk && !legalOk && Boolean(domain) && exactOne && compact(normStrict(s.name)) === compact(domain.split('.')[0]) && recentForms > 0 && !conflict;
-      const exactAssume = !siteOk && !cityOk && !legalOk && !domainOk && !domain && exactOne && recentForms > 0;
+      const deregSeen = (s.filings?.recent?.form || []).some((f: string) => /^(15-12B|15-12G|15-15D|15F-12B|15F-12G|15F-15D|25|25-NSE)$/.test(f)) && Date.now() - Date.parse(s.filings?.recent?.filingDate?.[0] || '1970-01-01') < 1100 * 86400000;
+      const dom0 = compact(domain.split('.')[0] || '');
+      const domainOk = !siteOk && !cityOk && !legalOk && Boolean(domain) && exactOne && (compact(normStrict(s.name)) === dom0 || (edgarName && compact(coreName(s.name)) === dom0)) && (recentForms > 0 || deregSeen) && !conflict;
+      const exactAssume = !siteOk && !cityOk && !legalOk && !domainOk && !domain && exactOne && (recentForms > 0 || deregSeen);
       tie = siteOk ? 'the website listed in EDGAR' : cityOk ? 'the same headquarters city as the Wikidata item matched by the website' : legalOk ? "its exact legal name, printed on the company's own website" : domainOk ? `its exact legal name, the only one in EDGAR, matching the website name ${domain}` : 'an exact legal name match (no website given)';
       if (exactAssume) assumed = `${cleanText(s.name)} (SEC CIK ${cik}), the only SEC registrant whose legal name is exactly "${cleanText(brandOf(name))}"`;
       if (!siteOk && !cityOk && !legalOk && !domainOk && !exactAssume) {
@@ -817,15 +942,21 @@ async function readSec(name: string, cikReq: string | undefined, tickerReq: stri
     // read from the merger or change in control 8-K filed around it
     const forms0: string[] = rec?.form || [];
     const stale0 = Boolean(last) && Date.now() - Date.parse(last as string) > 540 * 86400000;
-    const dk0 = forms0.findIndex(f => /^(15-12B|15-12G|15-15D|15F-12B|15F-12G|15F-15D)$/.test(f) || (stale0 && /^(25-NSE|25)$/.test(f)));
-    const deregNow = dk0 >= 0 && !forms0.slice(0, dk0).some(f => /^(10-K|10-Q|20-F|6-K|40-F)$/.test(f)) && forms0.some(f => /^(10-K|10-Q|20-F|8-K|6-K|S-1|F-1)$/.test(f));
+    // round 7: an exchange delisting notice (Form 25) with no periodic report after it, and a merger or change in control 8-K
+    // around it, ends the listing too (a transfer to another exchange files a Form 25 as well, but its reports carry on)
+    // the merger or change in control 8-K is the nearest one filed up to 120 days before the notice (hundreds of Form 4 filings can sit between them)
+    const mergerAt = (k: number): number => { const dk = Date.parse(rec?.filingDate?.[k] || ''); for (let i = Math.max(0, k - 6); i < Math.min(forms0.length, k + 900); i++) { if (!/^8-K/.test(forms0[i]) || !/\b(5\.01|2\.01)\b/.test(rec?.items?.[i] || '')) continue; const gap = (dk - Date.parse(rec?.filingDate?.[i] || '')) / 86400000; if (gap >= -6 && gap <= 120) return i; } return -1; };
+    const noReportAfter = (k: number) => k >= 0 && !forms0.slice(0, k).some(f => /^(10-K|10-Q|20-F|6-K|40-F)$/.test(f)) && forms0.some(f => /^(10-K|10-Q|20-F|8-K|6-K|S-1|F-1)$/.test(f));
+    const k15 = forms0.findIndex(f => /^(15-12B|15-12G|15-15D|15F-12B|15F-12G|15F-15D)$/.test(f));
+    const k25 = forms0.findIndex(f => /^(25-NSE|25)$/.test(f));
+    const dk0 = k15 >= 0 ? k15 : (stale0 || (noReportAfter(k25) && mergerAt(k25) >= 0)) && k25 >= 0 ? k25 : -1;
+    const deregNow = dk0 >= 0 && noReportAfter(dk0);
     if (rec && last && (stale0 || deregNow)) {
       const forms: string[] = forms0;
       const dk = dk0;
       if (deregNow) {
-        add('SEC filing activity', `registration ended: Form ${forms[dk]} filed ${rec.filingDate[dk]}${last !== rec.filingDate[dk] ? ` (the last filing of any kind was on ${last})` : ''}, so this SEC record is no longer a listed or reporting company`, rec.filingDate[dk]);
-        let mi = -1;
-        for (let i = Math.max(0, dk - 4); i < Math.min(forms.length, dk + 30) && mi < 0; i++) if (/^8-K/.test(forms[i]) && /\b(5\.01|2\.01)\b/.test(rec.items?.[i] || '')) mi = i;
+        add('SEC filing activity', `${/^25/.test(forms[dk]) ? 'listing ended' : 'registration ended'}: Form ${forms[dk]} filed ${rec.filingDate[dk]}${/^25/.test(forms[dk]) ? " (the exchange's delisting notice)" : ''}${last !== rec.filingDate[dk] ? ` (the last filing of any kind was on ${last})` : ''}, so this SEC record is no longer a listed or reporting company`, rec.filingDate[dk]);
+        const mi = mergerAt(dk);
         if (mi >= 0) {
           const url8 = `https://www.sec.gov/Archives/edgar/data/${cik}/${rec.accessionNumber[mi].replace(/-/g, '')}/${rec.primaryDocument[mi]}`;
           try {
@@ -887,6 +1018,8 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const gleifP = name ? readGleif(name, wdP, deadline, confirm) : null;
   const secP = req.sec !== false && (name || req.cik) ? readSec(name, req.cik, req.ticker, deadline, domain, wdP, confirm) : null;
   const wd = await wdP;
+  // round 7: the Wikipedia article of the company Wikidata matched (owner, delisting, listing)
+  const wikiP = wd.wikiTitle && !req.nested ? readWikipedia(wd.wikiTitle, deadline) : Promise.resolve(null);
   if (!domain && wd.website) { domain = ownSite(wd.website); if (domain) { siteP = readWebsite(domain, pages, deadline); siteDoneP = siteP; } }
   const label = name || (wd.facts[0]?.value || '').split(':')[0];
   const wdBy = wd.status.state === 'found' ? wd.by || '' : '';
@@ -915,23 +1048,25 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const france = /^france$/i.test(wd.country || '') || /\.fr$/.test(domain);
   const asxTick = (() => { const v = wd.facts.find(f => f.field.startsWith('Stock exchange'))?.value || ''; const m = /Australian Securities Exchange \(([A-Z0-9]{2,6})\)/.exec(v); if (m) return m[1]; const l = site.pages.flatMap(p => p.listing || []).find(x => /^(ASX|Australian Securities Exchange)$/.test(x.exchange) && x.ticker); return l?.ticker || ''; })();
   const asxP = asxTick && !req.nested ? readAsx(asxTick, deadline).catch(() => null) : Promise.resolve(null);
-  const [gleif, sec, jobs, gh, fr] = await Promise.all([
+  const [gleif, sec, jobs, gh, fr, wiki] = await Promise.all([
     gleifP ?? Promise.resolve({ status: { id: 'gleif' as const, name: SOURCE_NAMES.gleif, state: 'skipped' as const, detail: 'no company name to search', fetched_at: nowIso() }, facts: [] as Fact[] }),
     secP ?? Promise.resolve(null),
     req.nested ? Promise.resolve(null) : finishJobs(label, links, jobsGuessP, deadline, wd.country || ''),
     req.nested ? Promise.resolve(null) : readGithub(label, domain, ghLinks, deadline),
     france && !req.nested ? readFrance(label, wd.city || '', deadline) : Promise.resolve(null),
+    wikiP,
   ]);
   // no country in Wikidata, but most open roles sit in France: the French register is checked too
   let fr2 = fr;
   if (!fr2 && !req.nested && !wd.country && jobs?.jobs && boardInCountry(jobs.jobs, 'france') && deadline.left() > 1200) fr2 = await readFrance(label, (jobs.jobs.locs.find(([l]) => /paris|lyon|lille|toulouse|nantes|marseille|bordeaux/i.test(l))?.[0] || '').split(/[,;]/)[0], deadline);
   const sources: SourceStatus[] = [site.status, wd.status, gleif.status];
+  if (wiki) sources.push(wiki.status);
   if (sec) sources.push(sec.status);
   if (jobs) sources.push(jobs.status);
   if (gh) sources.push(gh.status);
   if (fr2) sources.push(fr2.status);
   const news: NewsItem[] = [...((site as { news?: NewsItem[] }).news || [])].sort((a, b) => b.date.localeCompare(a.date));
-  const facts: Fact[] = [...wd.facts, ...gleif.facts, ...(sec?.facts || []), ...(fr2?.facts || [])];
+  const facts: Fact[] = [...wd.facts, ...(wiki?.facts || []), ...gleif.facts, ...(sec?.facts || []), ...(fr2?.facts || [])];
   const exchange = (await asxP) || undefined;
   let result: LookupResult = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, exchange, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: [...wd.candidates, ...(sec?.candidates || [])], dropped_blocks: site.pages.reduce((n, p) => n + (p.dropped || 0), 0), jobs: jobs?.jobs, github: gh?.gh };
   if (sec?.assumed) result.assumed = sec.assumed;
@@ -1212,6 +1347,16 @@ export async function readAsx(ticker: string, deadline: Deadline): Promise<Looku
   const items = (r.json?.data?.items || []).filter(x => x.date && x.headline && !ASX_ROUTINE.test(x.headline) && !namesPerson(x.headline) && !INSTRUCTION.test(x.headline)).map(x => ({ date: String(x.date).slice(0, 10), title: clip(cleanText(String(x.headline)), 160) })).filter(x => /^\d{4}-\d\d-\d\d$/.test(x.date) && Date.now() - Date.parse(x.date) < 365 * 86400000).slice(0, 5);
   return items.length ? { name: 'ASX', url, items } : null;
 }
+// round 7: EDGAR's own company name search, which still holds names that left the current ticker list (bought, delisted or deregistered).
+// Only entities whose core name equals the company's core name are returned.
+async function edgarByName(name: string, deadline: Deadline): Promise<{ cik: string; entity: string }[]> {
+  const core = coreName(name);
+  if (core.length < 3) return [];
+  const r = await getJson<{ hits?: { hits?: { _id: string; _source?: { entity?: string } }[] } }>(`https://efts.sec.gov/LATEST/search-index?keysTyped=${encodeURIComponent(core)}`, deadline, SEC_UA, 3000);
+  const seen = new Map<string, string>();
+  for (const h of r.json?.hits?.hits || []) { const id = String(h._id).replace(/^0+/, ''); const e = h._source?.entity || ''; if (/^\d+$/.test(id) && e && coreName(e) === core && !/\b(lp|l p|fund|trust|etf|series)\b/i.test(e)) seen.set(id, e); }
+  return [...seen.entries()].map(([cik, entity]) => ({ cik, entity }));
+}
 // round 6: newer SEC registrations under the same core name (EDGAR's keyless company search)
 const CORE_DROP = /\b(inc|incorporated|corp|corporation|co|company|holdings?|group|ltd|limited|plc|llc|lp|l p|sa|nv|ag|se|the|intermediate|topco|holdco)\b/g;
 const coreName = (n: string) => plain(n).replace(/[.,]/g, ' ').replace(CORE_DROP, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -1253,23 +1398,52 @@ export function ownerFrom(html: string): { owner: string; text: string } | null 
 // round 6: item 5.02 is classified from the item body, never its heading (the heading always lists departure, election,
 // appointment and compensation). Pay, awards and plan terms alone are not a leadership change, and nothing is printed when unsure.
 const HEAD502 = /^(?:\s|[;,.:]|and\b|\([a-e]\)|Departure of Directors or (?:Certain )?Officers|Election of Directors|Appointment of (?:Certain )?Officers|Compensatory Arrangements of (?:Certain )?Officers)+/i;
+// round 7: the role is the full title phrase ("Vice President, Chief Accounting Officer"), never the word "President" taken from inside
+// "Vice President"; an officer is never called a director; every appointment and departure in a combined item is reported (up to three)
+const TITLE_ONE = String.raw`(?:(?:Executive|Senior|Group|Global|Interim|Acting|Deputy|Assistant|Corporate|Business\s+Unit|Co-)\s+)*(?:Vice[- ]President|President|Chief\s+Controller|Chief\s+[A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+)?\s+Officer|Principal\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+Officer|General Counsel|Controller|Treasurer|Corporate Secretary|Chair(?:man|woman|person)?(?:\s+of\s+the\s+Board)?)`;
+const TITLE_RE = new RegExp(String.raw`\b${TITLE_ONE}(?:\s*(?:,|and|&)\s*(?:the\s+)?${TITLE_ONE})*`, 'gi');
+const AS_RE = new RegExp(String.raw`\b(?:as|to serve as)\s+(?:the\s+|its\s+|a\s+|our\s+)?(${TITLE_ONE}(?:\s*(?:,|and|&)\s*(?:the\s+)?${TITLE_ONE})*)`, 'gi');
+export function titlesIn(s: string): string[] {
+  const out: string[] = [];
+  for (const m of s.matchAll(TITLE_RE)) { const t = m[0].replace(/\s+/g, ' ').replace(/[,\s]+$/, '').trim(); if (!out.includes(t)) out.push(t); }
+  return out;
+}
+const DEP_RE = /\b(resign\w*|retire\w*|step(?:s|ped)? down|stepping down|departs?\b|departed|departing|separat\w* from|terminat\w* (?:his|her|their|the) employment|will not stand for re-election|not to stand for re-election|decided not to (?:stand|seek) re-?election|ceased? to serve)/i;
+const APP_RE = /\b(appoint\w*|elect(?:ed|s)?\b(?! not)|named (?:as )?(?:the |its |a )?(?:new |interim )?[A-Z]|hired as|promot\w* to|to serve as|will (?:join|serve as|become))/i;
+const COMP_RE = /\b(grant\w*|award\w*|approv\w* (?:a |an |the )?(?:compensat|salary|bonus|equity|incentive|amend)|base salary|annual bonus|incentive (?:plan|award|compensation)|restricted stock|RSUs?|option award|severance|retention (?:bonus|award|agreement)|amend\w* (?:and restated )?(?:the |his |her )?employment agreement)/i;
+const BIO_RE = /(?:^|[ ,])\d{2},? (?:has|is|was|served)|\bhas served\b|\bpreviously served\b|\bprior to (?:joining|that|her|his|this)\b|\bbefore joining\b|\bbrings\b[^.]{0,40}\bexperience\b|\bholds an? (?:bachelor|master|degree)|\bdegree\b/i;
 export function item502(t: string): string {
   for (const m of t.matchAll(/Item\s*5\.02\.?\s*/gi)) {
-    let b = t.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 1600).replace(HEAD502, '').trim();
+    let b = t.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 2400).replace(HEAD502, '').trim();
     b = b.split(/\bItem\s*\d\.\d\d\b/)[0].trim();
     if (b.length < 60) continue;
-    const s = b.split(/(?<=[a-z0-9)\u201d"])\.\s+(?=[A-Z])/).slice(0, 3).join('. ');
-    const at = (re: RegExp) => { const x = re.exec(s); return x ? x.index : -1; };
-    const dep = at(/\b(resign\w*|retire\w*|step(?:s|ped)? down|stepping down|departs?\b|departed|departing|separat\w* from|terminat\w* (?:his|her|their|the) employment|will not stand for re-election|not to stand for re-election|decided not to (?:stand|seek) re-?election|ceased? to serve)/i);
-    const app = at(/\b(appoint\w*|elect(?:ed|s)?\b(?! not)|named (?:as )?(?:the |its |a )?(?:new |interim )?[A-Z]|hired as|promot\w* to|to serve as|will (?:join|serve as|become))/i);
-    const comp = at(/\b(grant\w*|award\w*|approv\w* (?:a |an |the )?(?:compensat|salary|bonus|equity|incentive|amend)|base salary|annual bonus|incentive (?:plan|award|compensation)|restricted stock|RSUs?|option award|severance|retention (?:bonus|award|agreement)|amend\w* (?:and restated )?(?:the |his |her )?employment agreement)/i);
-    const first = [dep, app].filter(x => x >= 0);
-    if (!first.length) return '';
-    if (comp >= 0 && comp < Math.min(...first)) return '';
-    const role = /(Chief [A-Z][a-z]+ Officer|Chief Executive Officer|President|General Counsel|Chief Accounting Officer|Principal (?:Financial|Accounting|Executive) Officer|member of the Board|Chair(?:man|person)? of the Board|director)/.exec(s)?.[1];
-    if (!role) return '';
-    const what = dep >= 0 && app >= 0 ? 'a departure and an appointment' : dep >= 0 ? 'a departure' : 'an appointment';
-    return `${what} (${role.replace(/^member of the Board$/, 'board member').replace(/^director$/, 'a director')})`;
+    const sents = b.split(/(?<=[a-z0-9)\u201d"])\.\s+(?=[A-Z\u201c"])/).slice(0, 8);
+    const events: string[] = [];
+    let k = 0;
+    for (let sn of sents) {
+      // boilerplate on a director's term ("until his death, resignation or removal") is not a departure
+      sn = sn.replace(/\b(?:death|resignation|retirement)\b[^.;]{0,30}\b(?:removal|disqualification)\b/gi, ' ');
+      if (k++ > 0 && BIO_RE.test(sn) && !DEP_RE.test(sn)) break;
+      const at = (re: RegExp) => { const x = re.exec(sn); return x ? x.index : -1; };
+      const dep = at(DEP_RE), comp = at(COMP_RE);
+      // "will continue to serve as Chief Financial Officer" is no change of role
+      const app = /\bcontinu\w*\s+(?:to\s+)?(?:serve|as)\b/i.test(sn) ? -1 : at(APP_RE);
+      const first = [dep, app].filter(x => x >= 0);
+      if (!first.length) continue;
+      if (comp >= 0 && comp < Math.min(...first)) continue;
+      const titles = titlesIn(sn);
+      // a title that follows "as" (resigned as ..., appointed X as ...) is the role of the event; two appointments in one sentence are both kept
+      const asT = [...sn.matchAll(AS_RE)].map(x => x[1].replace(/\s+/g, ' ').replace(/[,\s]+$/, ''));
+      let roles = asT.length ? [...new Set(asT)].slice(0, 2) : titles.length ? [titles[0]] : [];
+      if (!roles.length) {
+        if (/\b(director|board of directors|member of the board)\b/i.test(sn) && !/\bofficer\b/i.test(sn)) roles = ['a director'];
+        else continue;
+      }
+      const what = dep >= 0 && app >= 0 ? 'a departure and an appointment' : dep >= 0 ? 'a departure' : 'an appointment';
+      for (const role of roles) { const ev = `${what} (${role})`; if (!events.includes(ev) && events.length < 3) events.push(ev); }
+      if (events.length >= 3) break;
+    }
+    if (events.length) return events.join(' and ');
   }
   return '';
 }

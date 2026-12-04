@@ -10,6 +10,7 @@ import { hasSignal, signal, readSignal, SIGNALS } from './text-signals.ts';
 // ---------------------------------------------------------------------------------------------------------------------------
 
 import { escapePiece } from './escape-inputs.ts';
+import { isWorkday } from './holidays.ts';
 
 /** The length of a text in the characters the user typed: the backslash the escape pass writes before a punctuation mark is not one of them. */
 export function typedLength(t: string): number {
@@ -390,15 +391,15 @@ export function proofPhrase(p: ProofItem): string {
 // ---------------------------------------------------------------------------------------------------------------------------
 export function isWeekend(d: Date): boolean { const w = d.getUTCDay(); return w === 0 || w === 6; }
 /** The same day, or the last working day before it. */
-export function onOrBeforeWorkday(d: Date): Date { const x = new Date(d.getTime()); while (isWeekend(x)) x.setUTCDate(x.getUTCDate() - 1); return x; }
+export function onOrBeforeWorkday(d: Date): Date { const x = new Date(d.getTime()); while (!isWorkday(x)) x.setUTCDate(x.getUTCDate() - 1); return x; }
 /** The same day, or the next working day after it. */
-export function onOrAfterWorkday(d: Date): Date { const x = new Date(d.getTime()); while (isWeekend(x)) x.setUTCDate(x.getUTCDate() + 1); return x; }
+export function onOrAfterWorkday(d: Date): Date { const x = new Date(d.getTime()); while (!isWorkday(x)) x.setUTCDate(x.getUTCDate() + 1); return x; }
 /** n working days after d (negative: before). */
 export function addWorkdays(d: Date, n: number): Date {
   const x = new Date(d.getTime());
   const step = n < 0 ? -1 : 1;
   let left = Math.abs(n);
-  while (left > 0) { x.setUTCDate(x.getUTCDate() + step); if (!isWeekend(x)) left--; }
+  while (left > 0) { x.setUTCDate(x.getUTCDate() + step); if (isWorkday(x)) left--; }
   return x;
 }
 /** Working days between two dates, counting d2 but not d1 (0 when d2 is not after d1). */
@@ -406,7 +407,7 @@ export function workdaysBetween(d1: Date, d2: Date): number {
   if (d2.getTime() <= d1.getTime()) return 0;
   let n = 0;
   const x = new Date(d1.getTime());
-  while (x.getTime() < d2.getTime()) { x.setUTCDate(x.getUTCDate() + 1); if (!isWeekend(x)) n++; }
+  while (x.getTime() < d2.getTime()) { x.setUTCDate(x.getUTCDate() + 1); if (isWorkday(x)) n++; }
   return n;
 }
 export const isoDate = (d: Date): string => d.toISOString().split('T')[0];

@@ -6,6 +6,7 @@ import { dayOf, SEC_8K_ITEMS, candLine, COUNTRY_ISO, plain, type LookupResult, t
 import { profileFor, resells, firstMetric, type Profile } from './profiles.ts';
 import { q, link, parseMoney, pct, nextFye } from './evidence.ts';
 import { clip } from './lookup.ts';
+import { isWorkday, holidayName, whyNotWorkday, prevWorkday, nextWorkdayOnOrAfter, WEEKDAYS } from './holidays.ts';
 
 type A = Record<string, unknown>;
 const DAY = 86400000;
@@ -23,7 +24,7 @@ export type Kind =
   | 'f_leader' | 'f_restructure' | 'f_acq' | 'f_agreement' | 'f_cyber' | 'f_results' | 'quarterly' | 'annual_report'
   | 'revenue' | 'opinc' | 'sga' | 'fye' | 'employees' | 'wd_revenue' | 'industry' | 'hq' | 'country' | 'founded' | 'parent'
   | 'subsidiaries' | 'listing' | 'stale' | 'legal' | 'sec_reg' | 'pricing' | 'noprice' | 'certs' | 'security_page' | 'jobs'
-  | 'customers_claim' | 'priority' | 'product' | 'github' | 'register' | 'f_credit' | 'f_buyback' | 'f_other' | 'calendar';
+  | 'customers_claim' | 'priority' | 'product' | 'github' | 'register' | 'f_credit' | 'f_buyback' | 'f_other' | 'calendar' | 'nolisting';
 export interface F { n: number; kind: Kind; text: string; short: string; date: string; when: string; cite: string; age: number; val?: number; extra?: string; data?: unknown; }
 
 const money = (n: number) => { const a = Math.abs(n); const sgn = n < 0 ? '-' : ''; return a >= 1e9 ? `${sgn}$${(a / 1e9).toFixed(2)} billion` : a >= 1e6 ? `${sgn}$${(a / 1e6).toFixed(1)} million` : `${sgn}$${Math.round(a).toLocaleString('en-US')}`; };
@@ -193,6 +194,22 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     else if (f.field === 'Registered since') add({ ...base, kind: 'founded', text: `Registered in France since ${q(f.value)}`, short: q(f.value) });
     else if (f.field === 'Registered activity') add({ ...base, kind: 'industry', text: `Registered activity code: ${q(f.value)}`, short: q(f.value) });
   }
+  // 2b. round 7: delisting and owner from Wikipedia's article, Wikidata's end dates and GLEIF's reported parent, when SEC did not say.
+  // A company that was bought or delisted is never shown as listed, and when no owner is found the answer says so.
+  {
+    const wEnd = r.facts.find(x => x.field === 'Delisting (Wikipedia)');
+    const wdEnd = r.facts.find(x => x.field === 'Listing ended' || x.field === 'Dissolved or merged');
+    const wOwn = r.facts.find(x => x.field === 'Owner (Wikipedia)');
+    const gPar = r.facts.find(x => x.field === 'Ultimate parent (GLEIF)');
+    if ((wEnd || wdEnd) && !out.some(o => o.kind === 'stale')) {
+      const src = wEnd || wdEnd!;
+      add({ kind: 'stale', text: `${L} is no longer listed${wEnd ? (/^its infobox gives/.test(wEnd.value) ? `: Wikipedia's article ${q(wEnd.value.replace(/^its infobox gives/, 'gives'))}` : `: Wikipedia's article says "${q(wEnd.value)}"`) : wdEnd!.field === 'Listing ended' ? `: Wikidata gives an end date for its listing on ${q(wdEnd!.value)}` : `: Wikidata records it as dissolved or merged on ${q(wdEnd!.value)}`}`, short: 'no longer listed', date: src.as_of || dayOf(src.fetched_at), when: `${src.source === 'wikipedia' ? 'Wikipedia article' : 'Wikidata'}, as of ${src.as_of || dayOf(src.fetched_at)}`, cite: link(src.source_url), age: ageOf(src.as_of || dayOf(src.fetched_at)) });
+    }
+    if (!out.some(o => o.kind === 'parent')) {
+      if (wOwn) add({ kind: 'parent', text: `Wikipedia's article on ${L} (last edited ${wOwn.as_of || 'date not given'}) names its owner as ${q(wOwn.value)}`, short: q(wOwn.value), extra: wEnd && /taken private|private equity|buyout/i.test(wEnd.value) ? 'sponsor' : undefined, date: wOwn.as_of || dayOf(wOwn.fetched_at), when: `Wikipedia article, as of ${wOwn.as_of || dayOf(wOwn.fetched_at)}`, cite: link(wOwn.source_url), age: ageOf(wOwn.as_of || dayOf(wOwn.fetched_at)) });
+      else if (gPar) add({ kind: 'parent', text: `Its ultimate parent, as it reports to the legal entity register, is ${q(gPar.value)}`, short: q(gPar.value.split(' (LEI')[0]), date: gPar.as_of || dayOf(gPar.fetched_at), when: `GLEIF record updated ${gPar.as_of || 'date not given'}`, cite: link(gPar.source_url), age: ageOf(gPar.as_of || dayOf(gPar.fetched_at)) });
+    }
+  }
   // 3. Wikidata and GLEIF
   for (const f of r.facts.filter(x => x.source === 'wikidata')) {
     const c = link(f.source_url);
@@ -208,7 +225,9 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     else if (f.field.startsWith('Employees')) add({ ...base, kind: 'employees', text: `Employees: ${q(f.value)}${base.age > 730 ? ' (more than two years old, so it may be out of date)' : ''}`, short: `${q(f.value.split(' as of')[0])} employees`, val: parseMoney(f.value.split(' as of')[0]) ?? undefined });
     else if (f.field.startsWith('Revenue')) add({ ...base, kind: 'wd_revenue', text: `Reported revenue: ${q(f.value)}${base.age > 730 ? ' (more than two years old, so it may be out of date)' : ''}`, short: q(f.value) });
   }
-  const gl = r.facts.filter(x => x.source === 'gleif');
+  const wl = r.facts.find(x => x.field === 'Stock listing (Wikipedia)');
+  if (wl && !out.some(o => o.kind === 'listing' || o.kind === 'stale')) add({ kind: 'listing', text: `Listed on ${q(wl.value)} (Wikipedia's article, last edited ${wl.as_of || 'date not given'})`, short: q(wl.value), date: wl.as_of || dayOf(wl.fetched_at), when: `Wikipedia article, as of ${wl.as_of || dayOf(wl.fetched_at)}`, cite: link(wl.source_url), age: ageOf(wl.as_of || dayOf(wl.fetched_at)) });
+  const gl = r.facts.filter(x => x.source === 'gleif' && x.field !== 'Ultimate parent (GLEIF)');
   if (gl.length) {
     const g = (k: string) => gl.find(x => x.field.startsWith(k))?.value || '';
     add({ kind: 'legal', text: `Registered legal entity: ${q(g('Legal entity'))}${g('Legal jurisdiction') ? `, jurisdiction ${q(g('Legal jurisdiction'))}` : ''}${g('Registered headquarters') ? `, ${q(g('Registered headquarters'))}` : ''}; status ${q(g('Entity status').split(';')[0])}`, short: q(g('Legal entity').split(' (LEI')[0]), date: gl[0].as_of || dayOf(gl[0].fetched_at), when: `GLEIF record updated ${gl[0].as_of || 'date not given'}`, cite: link(gl[0].source_url), age: 0 });
@@ -249,6 +268,21 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     if (nprod >= 3 || x.b.length < 30 || x.b.length > 240 || x.b.split(/\s+/).length < 6 || /^(get started|sign up|try|book|request|contact|start|learn more|watch|download|join|enter|register)\b/i.test(x.b) || /\b(contest|prizes?|webinar|cookie|newsletter)\b/i.test(x.b) || out.some(o => o.extra === x.b) || CUSTOMER_CLAIM.test(x.b)) continue;
     nprod++;
     add({ kind: 'product', text: `Its ${x.p.kind === 'home' ? 'home' : x.p.kind} page says "${q(x.b)}"`, short: `"${q(words(x.b, 8))}"`, date: dayOf(x.p.fetched_at), when: read(x.p), cite: link(x.p.url), age: 0, extra: x.b });
+  }
+  // round 7: a company that looks listed but has no listing found says so plainly; a delisted company with no owner found says so too
+  {
+    const hasListing = out.some(o => o.kind === 'listing' || o.kind === 'stale');
+    const hasOwner = out.some(o => o.kind === 'parent');
+    if (!hasListing && !r.ambiguous) {
+      const why: string[] = [];
+      if (r.pages.some(p => p.kind === 'investors')) why.push('its site has an investor relations page');
+      const txt = r.pages.map(p => `${p.description} ${p.blocks.join(' ')} ${p.text || ''}`).join(' ');
+      if (/\b(share price|stock code|stock symbol|ticker symbol|annual general meeting|ISIN\b|annual report and accounts|scrip code)\b/i.test(txt)) why.push('its pages mention a share price, a stock code, an ISIN or an annual general meeting');
+      if (r.facts.some(x => x.field === 'Latest annual report')) why.push('it files annual reports with the SEC');
+      if (why.length) add({ kind: 'nolisting', text: `No stock exchange listing was found in the sources read, although ${why.join(' and ')}, so it looks like a listed company${hasOwner ? '' : '; no parent or majority owner was found either'}. Check the exchange${hasOwner ? '' : ' and the largest shareholder'} before you rely on its budget route`, short: 'its listing (not found)', date: dayOf(r.started_at), when: `sources read ${dayOf(r.started_at)}`, cite: '', age: 0 });
+    }
+    const st = out.find(o => o.kind === 'stale');
+    if (st) { if (hasOwner) st.extra = 'owner-known'; else if (!/owner was not found/.test(st.text)) st.text = `${st.text}. The company is delisted and its owner was not found in the sources read`; }
   }
   return out.map((f, i) => ({ ...f, n: i + 1 }));
 }
@@ -327,7 +361,7 @@ export function readFact(f: F, c: Ctx): Read | null {
     case 'listing': case 'quarterly': case 'sec_reg': return P.id === 'devex' || topicAny ? base(f.kind === 'quarterly' ? 3 : 5, 'public company', f.kind === 'quarterly' ? `the 10-Q filed ${dt}` : f.text, P.listed, 'Find out who owns the audit or disclosure obligation that touches your area.', `As a public company, which of your ${P.area} controls does the auditor test, and who owns that evidence?`, low(P.listed), 'public company controls', 'Decision criteria') : null;
     case 'parent': if (f.extra === 'sponsor') return base(8, 'taken private', f.text, 'after a take-private the new owner usually sets tighter spending rules and approval limits, so the decision may sit higher than before', 'Ask early who approves new spend since the take-private, and above what amount.', `Since the take-private by ${f.short}, who approves a purchase like this, and above what amount?`, `since the take-private by ${f.short}, approval limits may have changed`, 'the new owner and this decision', 'Economic buyer', 'The new owner may be cutting vendors; ask what the spend rules are before pricing.');
     case 'parent': return base(8, 'owned by a parent', f.text.replace(/^Its /, `${L}'s `), 'a company owned by another usually follows the parent\'s vendor list, security review and signing limits, so the decision may sit with the parent', 'Ask early whether the parent has a preferred vendor or a group contract, and who signs above what amount.', `You are part of ${f.short}. Does a purchase like this follow the parent\'s vendor list or approval limits?`, `as part of ${f.short}, you may already have group standards for this`, 'the group and this decision', 'Economic buyer', 'The parent may have a group contract with a competitor; ask before pricing.');
-    case 'stale': return f.extra === 'owner-known' ? null : base(5, 'ownership change', f.text, 'ownership may have changed (for example taken private), so approvals may sit with a new owner', 'Confirm who approves spend now.', 'Who owns the company now, and does that owner approve purchases like this?', '', 'ownership', 'Economic buyer');
+    case 'stale': return f.extra === 'owner-known' ? null : base(5, 'delisted, owner not found', f.text, 'the company is no longer listed and its owner was not found in the sources read, so approvals may sit with a new owner you cannot yet name', 'Confirm who owns it and who approves spend now.', 'Who owns the company now, and does that owner approve purchases like this?', '', 'ownership', 'Economic buyer');
     case 'expansion': return base(8, 'expansion', `${f.short} (${dt})`, P.expansion, `Tie ${P.nounA || P.noun} to the new market's first year needs.`, `You announced ${f.short} on ${dt}. What does the new market need that your current setup does not cover?`, P.expansion, 'the new market', 'Identify pain');
     case 'launch': return base(7, 'new launch', `${f.short} (${dt})`, P.launch, `Connect ${P.nounA || P.noun} to the launch and the team that owns it.`, `You announced ${f.short} on ${dt}. What has to go right in the next two quarters for it to succeed?`, P.launch, 'the launch', 'Identify pain');
     case 'partnership': return base(6, 'partnership', `${f.short} (${dt})`, P.partner, 'Ask what the partnership needs from their team that it cannot do today.', `You announced ${f.short} on ${dt}. What does it need from your team that you cannot do today?`, P.partner, 'the partnership', 'Identify pain');
@@ -398,7 +432,7 @@ const openLine = (x: Read, L: string): string => {
   if (k === 'parent') return f.extra === 'sponsor' ? `I understand ${L} was taken private by ${f.short}${f.date ? ` (${f.date.slice(0, 4)})` : ''}.` : `I understand ${L} is part of ${f.short}.`;
   if (k === 'revenue') return `I read ${L}'s latest annual report: ${f.short}.`;
   if (k === 'opinc') return `I read ${L}'s latest annual report, which shows ${f.short}.`;
-  if (k === 'stale') return `I read that ${L}'s SEC registration has ended${f.date ? ` (${f.date})` : ''}.`;
+  if (k === 'stale') return /registration ended/.test(f.text) ? `I read that ${L}'s SEC registration has ended${f.date ? ` (${f.date})` : ''}.` : `I read that ${L} is no longer listed${f.date ? ` (${f.date})` : ''}.`;
   if (k === 'listing') return `I understand ${L} is listed on ${f.short}.`;
   if (k === 'sec_reg') return `I read ${L}'s SEC filings.`;
   if (k === 'quarterly') return `I read ${L}'s quarterly report filed on ${f.date}.`;
@@ -439,40 +473,48 @@ function missingLines(fs: F[], c: Ctx): string[] {
     ['registered legal entity', ['legal', 'register', 'sec_reg'], 'ask procurement which entity contracts'],
     ['fiscal year end', ['fye'], "ask when next year's budget is set"],
   ];
+  if (fs.some(f => f.kind === 'nolisting')) want.push(['stock exchange listing and owner (it looks listed)', ['listing', 'stale', 'parent'], 'ask the buyer which exchange it trades on and who its largest shareholder is']);
   return want.filter(([, k]) => !fs.some(f => k.includes(f.kind))).map(([n, , how]) => `- MISSING: ${n} (not found in the sources read). How to close it: ${how}.`);
 }
 const dateBack = (close: string, days: number) => { const t = Date.parse(close); return Number.isFinite(t) ? new Date(t - days * DAY).toISOString().slice(0, 10) : `${days} days before close`; };
-const nextWorkday = (from = new Date()) => { const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1)); while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1); return d; };
+// round 7: working days skip weekends and public holidays (25 December and 1 January everywhere, plus the buyer country's main ones)
+let HOL_CC = '';
+const wk = (t: number) => isWorkday(new Date(t), HOL_CC);
+const nextWorkday = (from = new Date()) => { const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + 1)); while (!isWorkday(d, HOL_CC)) d.setUTCDate(d.getUTCDate() + 1); return d; };
 // n steps spread from the next working day to the day before close; never a date before tomorrow
 const planDates = (close: string, n: number): string[] => {
   // n working days spread from the next working day to the last working day before close; never before tomorrow.
-  // Round 5: whole days only, and a weekend moves back to Friday (or forward to Monday if that is before the first day).
   const a = nextWorkday().getTime();
   const c = Date.parse(close);
   let b = Number.isFinite(c) ? c - DAY : a;
-  for (let g = 0; g < 3 && [0, 6].includes(new Date(b).getUTCDay()); g++) b -= DAY;
+  for (let g = 0; g < 10 && !wk(b); g++) b -= DAY;
   b = Math.max(a, b);
   return Array.from({ length: n }, (_, k) => {
-    const t = new Date(a + Math.round(((b - a) / DAY) * k / Math.max(1, n - 1)) * DAY);
-    if (t.getUTCDay() === 6) t.setUTCDate(t.getUTCDate() - 1);
-    else if (t.getUTCDay() === 0) t.setUTCDate(t.getUTCDate() - 2);
-    if (t.getTime() < a) t.setTime(a);
-    return t.toISOString().slice(0, 10);
+    let t = a + Math.round(((b - a) / DAY) * k / Math.max(1, n - 1)) * DAY;
+    for (let g = 0; g < 10 && t > a && !wk(t); g++) t -= DAY;
+    if (t < a) t = a;
+    return new Date(t).toISOString().slice(0, 10);
   });
 };
-const planAt = (close: string, daysBefore: number) => { const t = Math.max(nextWorkday().getTime(), Date.parse(close) - daysBefore * DAY); return Number.isFinite(t) ? new Date(t).toISOString().slice(0, 10) : `${daysBefore} days before close`; };
+const planAt = (close: string, daysBefore: number) => { let t = Math.max(nextWorkday().getTime(), Date.parse(close) - daysBefore * DAY); if (!Number.isFinite(t)) return `${daysBefore} days before close`; const a = nextWorkday().getTime(); for (let g = 0; g < 10 && t > a && !wk(t); g++) t -= DAY; return new Date(Math.max(a, t)).toISOString().slice(0, 10); };
 // round 5: a close date in the past, or too near for security, legal and procurement, is flagged and a working target
 // is used for the steps instead; the plan says it cannot meet the date given
 const closeFor = (given: string): { close: string; note: string } => {
   const g = Date.parse(given), nw = nextWorkday().getTime();
-  const iso = (t: number) => { const d = new Date(t); while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
+  const iso = (t: number) => nextWorkdayOnOrAfter(new Date(t), HOL_CC).toISOString().slice(0, 10);
   if (!Number.isFinite(g)) return { close: given, note: '' };
   const now = new Date(), today0 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   if (g < today0) { const c = iso(nw + 21 * DAY); return { close: c, note: `The close date given, ${given}, is already in the past. This plan cannot meet it: agree a new date with the buyer first. The steps below assume ${c}.` }; }
   if (g < nw + 6 * DAY) { const c = iso(nw + 14 * DAY); return { close: c, note: `The close date given, ${given}, leaves under a week, too little for security review, legal and procurement in sequence. This plan cannot meet it unless those steps are already done; the steps below assume ${c}.` }; }
-  // round 6: a weekend close date is named as such, and the steps aim at the working day before it
-  const wd = new Date(g).getUTCDay();
-  if (wd === 0 || wd === 6) { const c = new Date(g - (wd === 6 ? 1 : 2) * DAY).toISOString().slice(0, 10); return { close: c, note: `The close date given, ${given}, is a ${wd === 6 ? 'Saturday' : 'Sunday'}; the steps below aim at the working day before it, Friday ${c}.` }; }
+  // round 7: a close date on a weekend or a public holiday is named as such; the steps aim at the last working day before it,
+  // and a holiday in between (25 December, 1 January, the buyer country's main ones) is named, never used as the working day
+  const why = whyNotWorkday(new Date(g), HOL_CC);
+  if (why) {
+    const pd = prevWorkday(new Date(g - DAY), HOL_CC); const c = pd.toISOString().slice(0, 10);
+    const skipped: string[] = [];
+    for (let t = g - DAY; t > pd.getTime(); t -= DAY) { const hn = holidayName(new Date(t), HOL_CC); if (hn) skipped.push(`${WEEKDAYS[new Date(t).getUTCDay()]} ${new Date(t).toISOString().slice(0, 10)} is ${hn}, a public holiday`); }
+    return { close: c, note: `The close date given, ${given}, is ${why}; the steps below aim at the last working day before it, ${WEEKDAYS[pd.getUTCDay()]} ${c}${skipped.length ? ` (${skipped.join('; ')})` : ''}.` };
+  }
   return { close: given, note: '' };
 };
 const quarterEnd = () => { const d = new Date(); const m = Math.floor(d.getUTCMonth() / 3) * 3 + 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 0)).toISOString().slice(0, 10); };
@@ -556,7 +598,10 @@ function countryCheck(fs: F[], args: A, r: LookupResult): void {
 
 export function factAnswer(tool: string, args: A, r: LookupResult, label: string, r2?: LookupResult, label2?: string): Answer {
   const fs = buildFacts(r, label);
-  countryCheck(fs, args, r);
+  // round 7: the country check runs on the buyer or account only, never on a competitor (the seller's notes name the buyer's city)
+  const rivalTool = ['pricing_negotiation_guide', 'competitive_trap_setter'].includes(tool);
+  if (!rivalTool) countryCheck(fs, args, r);
+  { const ctry = fs.find(x => x.kind === 'country')?.text.replace(/^Country:\s*/, '').replace(/\s*\(Wikidata\).*$/, '').trim().toLowerCase() || ''; HOL_CC = rivalTool ? '' : (COUNTRY_ISO[ctry] || ''); }
   const f2 = r2 && label2 ? buildFacts(r2, label2) : undefined;
   const sol = shortSol(args.your_solution);
   const P = profileFor(String(args.your_solution || ''));
@@ -569,7 +614,7 @@ export function factAnswer(tool: string, args: A, r: LookupResult, label: string
   switch (tool) {
     case 'account_plan_builder': {
       out.push(...head(`Account plan: ${L}`, r, fs, c, label), amb ? `**Bottom line:** "${q(r.query.name)}" matches more than one company, so this plan is written to hold for any of them; the section "Which ${q(r.query.name)}?" shows what changes for each.` : bottomLine(reads, c), '');
-      const who = pick(fs, 'parent', 'industry', 'hq', 'country', 'founded', 'legal', 'register', 'listing', 'calendar', 'sec_reg', 'employees', 'revenue', 'wd_revenue', 'stale', 'subsidiaries').slice(0, 7);
+      const who = pick(fs, 'parent', 'industry', 'hq', 'country', 'founded', 'legal', 'register', 'listing', 'nolisting', 'calendar', 'sec_reg', 'employees', 'revenue', 'wd_revenue', 'stale', 'subsidiaries').slice(0, 8);
       const says = pick(fs, 'product', 'priority', 'customers_claim').slice(0, 2);
       out.push('## 1. Business context', '');
       if (who.length) out.push(...who.map(f => `- ${f.text} ${R(f)}`));

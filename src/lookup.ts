@@ -511,12 +511,16 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     }
     // round 7: an item that is a stock exchange, a brand, a product or a website is not the company, even when it lists the
     // company's website (nasdaq.com is the website of the exchange as well as of Nasdaq, Inc.). The company that operates it is used instead.
-    const NOT_CO = new Set(['Q11691', 'Q431289', 'Q2424752', 'Q35127']);
-    const nonCo = (x: WdEntity) => claimVals(x, 'P31').some(c => NOT_CO.has(qid(c.mainsnak.datavalue?.value))) || /\b(stock exchange|securities exchange|stock market)\b/i.test(String(x.descriptions?.en?.value || ''));
+    // A brand, product or website item is not the company either, unless it carries company properties (a CIK, a listing, a
+    // headquarters, a parent or an industry): the Wikidata item for Figma is a software product and the company at once.
+    const EXCH = new Set(['Q11691']), BRAND = new Set(['Q431289', 'Q2424752', 'Q35127']);
+    const p31 = (x: WdEntity) => claimVals(x, 'P31').map(c => qid(c.mainsnak.datavalue?.value));
+    const hasCoProps = (x: WdEntity) => ['P5531', 'P414', 'P159', 'P749', 'P452'].some(pp => claimVals(x, pp).length > 0);
+    const nonCo = (x: WdEntity) => p31(x).some(t => EXCH.has(t)) || /\b(stock exchange|securities exchange|stock market)\b/i.test(String(x.descriptions?.en?.value || '')) || (p31(x).some(t => BRAND.has(t)) && !hasCoProps(x));
     let viaOperator = '';
     if (pick && nonCo(pick)) {
       const bad = pick;
-      const sib = list.find(x => x !== bad && !nonCo(x) && !human(x) && (company(x) || claimVals(x, 'P856').length > 0) && (site(x).some(h => domain && (h === domain || h.endsWith('.' + domain) || domain.endsWith('.' + h))) || isExact(x)));
+      const sib = list.find(x => x !== bad && !nonCo(x) && !human(x) && (company(x) || claimVals(x, 'P856').length > 0) && (domain ? site(x).some(h => h === domain || h.endsWith('.' + domain) || domain.endsWith('.' + h)) : isExact(x)));
       if (sib) pick = sib;
       else {
         const hop = [...claimVals(bad, 'P137'), ...claimVals(bad, 'P749')].map(c => qid(c.mainsnak.datavalue?.value)).filter(Boolean)[0];

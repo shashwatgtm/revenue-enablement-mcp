@@ -6,11 +6,11 @@
 // Fetched text is untrusted data. It is cleaned, clipped, escaped by the caller, and never read as instructions.
 // Nothing is stored apart from a 10 minute in memory cache per instance (no disk, no user data).
 
-export type SourceId = 'website' | 'wikidata' | 'gleif' | 'gdelt' | 'sec';
+export type SourceId = 'website' | 'wikidata' | 'gleif' | 'gdelt' | 'sec' | 'jobs' | 'github' | 'register';
 export type SourceState = 'found' | 'not_found' | 'unavailable' | 'skipped';
 export interface SourceStatus { id: SourceId; name: string; state: SourceState; detail: string; url?: string; fetched_at: string; }
 export interface Fact { field: string; value: string; source: SourceId; source_name: string; source_url: string; fetched_at: string; as_of?: string; }
-export interface PageRead { dropped?: number; url: string; kind: string; title: string; description: string; blocks: string[]; fetched_at: string; last_modified?: string; prices: string[]; certifications: string[]; job_links: number; dated_items: { date: string; text: string }[]; }
+export interface PageRead { ext?: string[]; boards?: string[]; gh?: string[]; legal?: string[]; text?: string; dropped?: number; url: string; kind: string; title: string; description: string; blocks: string[]; fetched_at: string; last_modified?: string; prices: string[]; certifications: string[]; job_links: number; dated_items: { date: string; text: string }[]; }
 export interface NewsItem { title: string; url: string; outlet: string; date: string; tags: string[]; redacted: boolean; source: SourceId; }
 export interface LookupResult {
   query: { name: string; domain: string };
@@ -19,38 +19,48 @@ export interface LookupResult {
   facts: Fact[];
   pages: PageRead[];
   news: NewsItem[];
-  filings: { form: string; date: string; items: string; url: string }[];
+  filings: { form: string; date: string; items: string; url: string; summary?: string }[];
   country?: string;
   industry?: string;
   candidates: string[];
   dropped_blocks: number;
   ambiguous?: boolean;
+  jobs?: JobsRead;
+  github?: GithubRead;
+  cands?: Cand[];
+  assumed?: string;
+  alternates?: LookupResult[];
 }
 
 const UA = 'HelixGTMResearch/1.0 (+https://gtmhelix.com/bot)';
-const SEC_UA = 'Helix GTM Consulting research tools (https://gtmhelix.com)';
+export const SEC_UA = 'Helix GTM Consulting research tools (https://gtmhelix.com)';
 const PER_SOURCE_MS = 5000;
-const TOTAL_MS = 7000;
+const TOTAL_MS = 7500;
 const MAX_PAGE_BYTES = 1_000_000;
 const CACHE_MS = 10 * 60 * 1000;
 
-const SOURCE_NAMES: Record<SourceId, string> = {
+export const SOURCE_NAMES: Record<SourceId, string> = {
   website: "Company's own website",
   wikidata: 'Wikidata',
   gleif: 'GLEIF legal entity register',
   gdelt: 'GDELT news index (last 90 days)',
   sec: 'SEC EDGAR filings',
+  jobs: 'Public job board (Greenhouse, Lever, Ashby, Workable or SmartRecruiters)',
+  github: 'GitHub organisation (public repositories)',
+  register: 'National company register (France: recherche-entreprises.api.gouv.fr)',
 };
 
 const nowIso = () => new Date().toISOString();
 export const dayOf = (iso: string) => iso.slice(0, 10);
 
 // ---------- fetch helpers ----------
-class Deadline { end: number; constructor(ms: number) { this.end = Date.now() + ms; } left() { return Math.max(0, this.end - Date.now()); } }
+// many hosts are resolved at once; the default four resolver threads queue them (seen locally on Windows)
+if (typeof process !== 'undefined' && process.env && !process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = '16';
+export class Deadline { end: number; constructor(ms: number) { this.end = Date.now() + ms; } left() { return Math.max(0, this.end - Date.now()); } }
 
 // Fixed public APIs are fetched as is. Any other host (a company website the user named) must resolve to public
 // addresses only, and redirects are followed by hand so they cannot leave the company's own site.
-const API_HOST = /(^|\.)(wikidata\.org|gleif\.org|sec\.gov|gdeltproject\.org)$/i;
+const API_HOST = /(^|\.)(wikidata\.org|gleif\.org|sec\.gov|gdeltproject\.org|boards-api\.greenhouse\.io|api\.lever\.co|api\.ashbyhq\.com|apply\.workable\.com|myworkdayjobs\.com|api\.smartrecruiters\.com|api\.github\.com|recherche-entreprises\.api\.gouv\.fr)$/i;
 export function privateIp(ip: string): boolean {
   const v = ip.toLowerCase().replace(/^::ffff:/, '');
   const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(v);
@@ -61,19 +71,24 @@ export function privateIp(ip: string): boolean {
   return v === '::' || v === '::1' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || !v.includes(':');
 }
 const hostOk = new Map<string, boolean>();
+const hostFlight = new Map<string, Promise<boolean>>();
 async function publicHost(host: string): Promise<boolean> {
   const h = host.toLowerCase();
   if (hostOk.has(h)) return hostOk.get(h) as boolean;
-  let ok = false;
-  try {
-    const dns = await import('node:dns/promises');
-    const addrs = await dns.lookup(h, { all: true });
-    ok = addrs.length > 0 && addrs.every(a => !privateIp(a.address));
-  } catch { ok = false; }
-  hostOk.set(h, ok);
-  return ok;
+  if (!hostFlight.has(h)) hostFlight.set(h, (async () => {
+    let ok = false;
+    try {
+      const dns = await import('node:dns/promises');
+      const addrs = await dns.lookup(h, { all: true });
+      ok = addrs.length > 0 && addrs.every(a => !privateIp(a.address));
+    } catch { ok = false; }
+    hostOk.set(h, ok);
+    hostFlight.delete(h);
+    return ok;
+  })());
+  return hostFlight.get(h) as Promise<boolean>;
 }
-async function getText(url: string, opts: { ua?: string; deadline: Deadline; accept?: string; maxBytes?: number; ms?: number }): Promise<{ status: number; text: string; headers: Headers; finalUrl: string }> {
+export async function getText(url: string, opts: { ua?: string; deadline: Deadline; accept?: string; maxBytes?: number; ms?: number }): Promise<{ status: number; text: string; headers: Headers; finalUrl: string }> {
   const ms = Math.min(opts.ms ?? PER_SOURCE_MS, opts.deadline.left());
   if (ms < 300) throw new Error('time budget used up');
   const headers = { 'user-agent': opts.ua ?? UA, accept: opts.accept ?? 'text/html,application/json;q=0.9,*/*;q=0.5' };
@@ -115,13 +130,13 @@ async function getText(url: string, opts: { ua?: string; deadline: Deadline; acc
   return { status: res.status, text, headers: res.headers, finalUrl: res.url || cur };
 }
 
-async function getJson<T>(url: string, deadline: Deadline, ua?: string, ms?: number): Promise<{ status: number; json: T | null }> {
+export async function getJson<T>(url: string, deadline: Deadline, ua?: string, ms?: number): Promise<{ status: number; json: T | null }> {
   const r = await getText(url, { deadline, ua, accept: 'application/json', maxBytes: 8_000_000, ms });
   if (r.status !== 200) return { status: r.status, json: null };
   try { return { status: 200, json: JSON.parse(r.text) as T }; } catch { return { status: 200, json: null }; }
 }
 
-function reason(e: unknown): string {
+export function reason(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   if (/abort|timeout/i.test(m)) return 'timed out';
   if (/budget/i.test(m)) return 'time budget used up';
@@ -141,13 +156,13 @@ export function cleanText(s: string): string {
 }
 const EMAIL = /[\w.+-]+@[\w-]+\.[\w.-]+/;
 const PHONE = /(?:\+?\d[\d\s().-]{8,}\d)/;
-const INSTRUCTION = /\b(ignore (all |any )?(previous|prior|above)|disregard|system prompt|you are (an?|the) (ai|assistant|model)|as an ai|assistant:|instructions? (to|for) (the )?(ai|assistant|model|llm)|chatgpt|claude|prompt injection)\b/i;
+export const INSTRUCTION = /\b(ignore (all |any )?(previous|prior|above)|disregard|system prompt|you are (an?|the) (ai|assistant|model)|as an ai|assistant:|instructions? (to|for) (the )?(ai|assistant|model|llm)|chatgpt|claude|prompt injection)\b/i;
 const PERSON_ROLE = /\b(ceo|cfo|cto|coo|cmo|ciso|cio|chief|founder|co-founder|president|chair(man|woman|person)?|director|vp|vice president|head of|appoints?|appointed|names|named|hires?|hired|steps? down|resigns?|resigned|joins as|promoted|mr\.?|ms\.?|mrs\.?|dr\.?)\b/i;
 let droppedCounter = 0;
 const NAME_PAIR = /(?<!\p{L})\p{Lu}[\p{Ll}'’-]{1,}(?: \p{Lu}\.)? \p{Lu}[\p{Ll}'’-]{2,}/u;
 const NAME_PAIR_G = /(?<!\p{L})\p{Lu}[\p{Ll}'’-]{1,}(?: \p{Lu}\.)? \p{Lu}[\p{Ll}'’-]{2,}/gu;
 const FIRST_NAMES = new Set('james john robert michael william david richard joseph thomas charles christopher daniel matthew anthony donald steven paul andrew joshua kenneth kevin brian george timothy ronald edward jason jeffrey ryan jacob gary nicholas eric jonathan stephen larry justin scott brandon benjamin samuel gregory alexander patrick raymond dennis jerry tyler aaron jose adam nathan henry douglas zachary peter kyle noah ethan jeremy walter christian keith roger terry austin sean gerald carl harold dylan arthur lawrence jordan jesse bryan billy bruce gabriel joe logan alan juan albert willie elijah wayne randy vincent mason roy ralph bobby russell bradley philip eugene mary patricia jennifer linda elizabeth barbara susan jessica sarah karen lisa nancy betty sandra margaret ashley kimberly emily donna michelle carol amanda melissa deborah stephanie dorothy rebecca sharon laura cynthia amy kathleen angela shirley brenda emma anna pamela nicole samantha katherine christine helen debra rachel carolyn janet maria catherine heather diane olivia julie joyce victoria ruth virginia lauren kelly christina joan evelyn judith andrea hannah megan cheryl jacqueline martha madison teresa gloria sara janice ann kathryn abigail sophia frances jean alice judy isabella julia amber denise danielle marilyn beverly charlotte natalie theresa diana brittany doris kayla alexis lori marie tom tim mike dan dave chris matt nick ben sam alex jake josh steve jim bob rob jeff ken ron jon ted tony eddie kate katie liz jen sue meg jess beth ellie eleanor eleonore lucy chloe zoe mia leo oliver harry charlie freddie oscar archie theo hugo louis lucas liam finn felix simon martin marc marco luca giovanni giuseppe francesco antonio alessandro matteo lorenzo pierre jacques francois nicolas julien antoine romain maxime guillaume camille sophie claire marine celine hans klaus jurgen stefan andreas markus tobias florian sebastian lukas johannes carlos javier miguel pablo diego alejandro fernando rafael sergio luis jorge manuel lucia carmen isabel elena sofia raj rahul amit ankit arjun rohan vikram vivek sanjay suresh ramesh rajesh mahesh anil sunil gaurav saurabh abhishek nikhil varun karan kunal manish deepak ashish pranav siddharth aditya akshay ajay vijay arun ravi kiran sachin shashwat priya pooja neha anjali divya kavya sneha shreya ananya aisha ayesha fatima zara mohammed muhammad mohamed mohammad ahmed ahmad ali omar hassan hussein khalid abdullah yusuf ibrahim mustafa tariq faisal hamza bilal wei ming jun hiroshi takashi kenji yuki akira budi agus putri dewi siti olga ivan dmitri sergei igor anastasia natasha jens lars nils sven erik anders henrik mikkel kristian rasmus magnus johan oskar emil axel elin ingrid astrid frida yan xin hui lei chen kumar sharma gupta singh patel'.split(' '));
-const plain = (w: string) => w.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
+export const plain = (w: string) => w.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '');
 const PERSON_CONTEXT = /\b(founded by|graduate|students|said|says|told|according to|joined|led by|meet (the|our)|our team|biography|bio)\b/i;
 const PERSON_ROLE_PAGE = /\b(ceo|cfo|cto|coo|cmo|ciso|cio|chief [a-z]+ officer|founder|co-founder|vice president|vp of|head of|appointed|steps? down|resigns?|joins as|promoted|mr\.|ms\.|mrs\.|dr\.)(?=\s|$|[,.;:])/i;
 export function namesPerson(s: string): boolean {
@@ -169,12 +184,14 @@ function keepBlock(s: string): boolean {
   if (/cookie|javascript|browser (is|does)|enable js|accept all|privacy preferences|subscribe to our newsletter|sign in|log in|captcha/i.test(s)) return false;
   return true;
 }
-function clip(s: string, n = 260): string { if (s.length <= n) return s; const cut = s.slice(0, n); const sp = cut.lastIndexOf(' '); return (sp > n * 0.6 ? cut.slice(0, sp) : cut) + '...'; }
+export function clip(s: string, n = 260): string { if (s.length <= n) return s; const cut = s.slice(0, n); const sp = cut.lastIndexOf(' '); return (sp > n * 0.6 ? cut.slice(0, sp) : cut) + '...'; }
 
 // ---------- robots.txt ----------
-async function robotsRules(origin: string, deadline: Deadline): Promise<{ disallow: string[]; allow: string[]; ok: boolean }> {
+const robotsOrigin = new Map<string, string>(); // figma.com redirects to www.figma.com: the home page is read there directly
+async function robotsRules(origin: string, deadline: Deadline): Promise<{ disallow: string[]; allow: string[]; ok: boolean; origin?: string }> {
   try {
     const r = await getText(origin + '/robots.txt', { deadline, accept: 'text/plain', maxBytes: 200_000, ms: 3000 });
+    try { const fo = new URL(r.finalUrl).origin; if (fo !== origin && sameSite(new URL(fo).hostname, new URL(origin).hostname)) robotsOrigin.set(origin, fo); } catch { /* keep origin */ }
     if (r.status >= 400) return { disallow: [], allow: [], ok: true };
     const groups: { agents: string[]; dis: string[]; al: string[] }[] = [];
     let cur: { agents: string[]; dis: string[]; al: string[] } | null = null;
@@ -240,9 +257,9 @@ export function normaliseDomain(input: string): string {
   if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example|arpa|onion)$/.test(d)) return '';
   return d;
 }
-const sameSite = (host: string, domain: string) => { const h = host.toLowerCase().replace(/^www\./, ''); return h === domain || h.endsWith('.' + domain); };
+export const sameSite = (host: string, domain: string) => { const h = host.toLowerCase().replace(/^www\./, ''); return h === domain || h.endsWith('.' + domain); };
 
-function readPage(html: string, url: string, kind: string, fetched_at: string, lastMod?: string): PageRead {
+export function readPage(html: string, url: string, kind: string, fetched_at: string, lastMod?: string): PageRead {
   const d0 = droppedCounter;
   const titleRaw = clip(cleanText((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(html) || [])[1] || ''), 160);
   const meta = (name: string) => { const re = new RegExp(`<meta[^>]+(?:name|property)=["']${name}["'][^>]*>`, 'i'); const tag = re.exec(html)?.[0] || ''; return cleanText((/content=["']([^"']*)["']/i.exec(tag) || [])[1] || ''); };
@@ -291,7 +308,8 @@ function readPage(html: string, url: string, kind: string, fetched_at: string, l
     }
   }
   const lm = lastMod && Number.isFinite(Date.parse(lastMod)) ? new Date(Date.parse(lastMod)).toISOString().slice(0, 10) : undefined;
-  return { dropped: droppedCounter - d0, url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lm, prices, certifications, job_links: jobLinks, dated_items };
+  const whole = cleanText(html.replace(/<(script|style|noscript|svg|template)\b[\s\S]*?<\/\1>/gi, ' '));
+  return { dropped: droppedCounter - d0, url, kind, title, description, blocks: blocks.slice(0, 12), fetched_at, last_modified: lm, prices, certifications, job_links: jobLinks, dated_items, boards: boardLinks(html), gh: githubLinks(html), ext: kind === 'home' ? [...new Set([...html.matchAll(/href=["']https?:\/\/([a-z0-9.-]+)/gi)].map(m => normaliseDomain(m[1])).filter(Boolean))].slice(0, 60) : undefined, legal: legalNames(whole), text: kind === 'home' || kind === 'about' ? whole.slice(0, 200_000) : undefined };
 }
 
 function readFeed(xml: string, domain: string): NewsItem[] {
@@ -323,7 +341,7 @@ async function readWebsite(domain: string, kinds: string[], deadline: Deadline):
   if (!robotsAllows(rules, '/')) return { status: { ...base, state: 'skipped', detail: 'robots.txt does not allow reading the home page' }, pages: [] };
   let home: { status: number; text: string; headers: Headers; finalUrl: string };
   try {
-    home = await getText(origin + '/', { deadline });
+    home = await getText((robotsOrigin.get(origin) || origin) + '/', { deadline });
     if (home.status === 403 || home.status === 503 || /<title>\s*(just a moment|attention required|access denied)/i.test(home.text.slice(0, 3000))) {
       // try www once (some sites only answer there)
       const alt = await getText('https://www.' + domain + '/', { deadline, ms: 4000 }).catch(() => null);
@@ -410,29 +428,37 @@ const normName = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u03
 
 const LEGAL_FORM = new Set(['inc', 'incorporated', 'corp', 'corporation', 'co', 'company', 'ltd', 'limited', 'llc', 'llp', 'plc', 'gmbh', 'ag', 'sa', 'sas', 'sarl', 'bv', 'nv', 'pvt', 'private', 'pte', 'pty', 'oy', 'ab', 'as', 'spa', 'srl', 'kk', 'tbk', 'pt', 'fze', 'fzco', 'fz', 'llc-fz', 'the']);
 export const normStrict = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[.,'’"()&/]/g, ' ').split(/\s+/).filter(w => w && !LEGAL_FORM.has(w)).join(' ');
-interface WdOut { status: SourceStatus; facts: Fact[]; cik?: string; lei?: string; country?: string; industry?: string; website?: string; ticker?: string; candidates: string[]; by?: 'website' | 'name'; city?: string; label?: string }
+interface WdOut { cands?: Cand[]; status: SourceStatus; facts: Fact[]; cik?: string; lei?: string; country?: string; industry?: string; website?: string; ticker?: string; candidates: string[]; by?: 'website' | 'name'; city?: string; label?: string }
 async function readWikidata(name: string, domain: string, deadline: Deadline): Promise<WdOut> {
   const fetched_at = nowIso();
   const base = { id: 'wikidata' as const, name: SOURCE_NAMES.wikidata, fetched_at };
   try {
-    const search = await getJson<{ search?: { id: string; label?: string; description?: string }[] }>(`${WD_API}?action=wbsearchentities&search=${encodeURIComponent(name || domain.split('.')[0])}&language=en&format=json&type=item&limit=7&origin=*`, deadline);
-    const ids = (search.json?.search || []).map(s => s.id);
-    if (!ids.length) return { status: { ...base, state: 'not_found', detail: `no Wikidata item named ${name || domain}` }, facts: [], candidates: [] };
-    const ents = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${ids.join('|')}&props=labels|descriptions|claims|info&languages=en&format=json&origin=*`, deadline);
+    const term = brandOf(name) || domain.split('.')[0];
+    const searchIds = async (t: string) => ((await getJson<{ search?: { id: string }[] }>(`${WD_API}?action=wbsearchentities&search=${encodeURIComponent(t)}&language=en&format=json&type=item&limit=7&origin=*`, deadline)).json?.search || []).map(x => x.id);
+    // full text search over items that list a website: finds a company whose label differs from the name typed ("Chime Financial" finds "Chime")
+    const textIds = async (t: string) => ((await getJson<{ query?: { search?: { title: string }[] } }>(`${WD_API}?action=query&list=search&srsearch=${encodeURIComponent(t + ' haswbstatement:P856')}&srlimit=7&format=json&origin=*`, deadline)).json?.query?.search || []).map(x => x.title).filter(x => /^Q\d+$/.test(x));
+    const root = domain ? domain.split('.')[0] : '';
+    const [a1, a2, a3] = await Promise.all([searchIds(term), textIds(term).catch(() => [] as string[]), root && normStrict(root) !== normStrict(term) ? searchIds(root).catch(() => [] as string[]) : Promise.resolve([] as string[])]);
+    const ids = [...new Set([...a1, ...a3, ...a2])].slice(0, 16);
+    if (!ids.length) return { status: { ...base, state: 'not_found', detail: `no Wikidata item named ${name || domain}` }, facts: [], candidates: [], cands: [] };
+    const ents = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${ids.join('|')}&props=labels|descriptions|claims|info&languages=en|mul&format=json&origin=*`, deadline);
     const list = ids.map(id => ents.json?.entities?.[id]).filter(Boolean) as WdEntity[];
     const site = (e: WdEntity) => claimVals(e, 'P856').map(c => hostOf(String(c.mainsnak.datavalue?.value || '')));
     let pick: WdEntity | undefined;
     if (domain) pick = list.find(e => site(e).some(h => h === domain || h.endsWith('.' + domain) || domain.endsWith('.' + h)));
+    const human = (e: WdEntity) => claimVals(e, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5');
     const orgLike = (e: WdEntity) => claimVals(e, 'P856').length > 0 || claimVals(e, 'P452').length > 0 || claimVals(e, 'P159').length > 0;
     // candidates are companies only: never a person (instance of human, Q5), and only items with company properties
-    const company = (e: WdEntity) => !claimVals(e, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5') && (claimVals(e, 'P452').length > 0 || claimVals(e, 'P159').length > 0 || claimVals(e, 'P749').length > 0 || claimVals(e, 'P1128').length > 0 || claimVals(e, 'P414').length > 0);
-    const candidates = list.filter(company).slice(0, 4).map(e => `${cleanText(e.labels?.en?.value || e.id)} (Wikidata ${e.id}; ${clip(cleanText(e.descriptions?.en?.value || 'no description'), 80)}${site(e)[0] ? '; website ' + site(e)[0] : ''})`);
+    const company = (e: WdEntity) => !human(e) && (claimVals(e, 'P452').length > 0 || claimVals(e, 'P749').length > 0 || claimVals(e, 'P1128').length > 0 || claimVals(e, 'P414').length > 0) && !/\b(football|club|band|film|album|song|team|river|city|village|genus|species|surname|given name)\b/i.test(String(e.descriptions?.en?.value || ''));
+    const isExact = (e: WdEntity) => normStrict((e.labels?.en?.value || e.labels?.mul?.value) || '') === normStrict(term);
+    const cands: Cand[] = list.filter(company).slice(0, 6).map(e => ({ label: cleanText((e.labels?.en?.value || e.labels?.mul?.value) || e.id), desc: clip(cleanText((e.descriptions?.en?.value || e.descriptions?.mul?.value) || 'no description'), 90), domain: site(e)[0] || undefined, cik: claimVals(e, 'P5531').map(c => String(c.mainsnak.datavalue?.value || '').replace(/^0+/, ''))[0], qid: e.id, exact: isExact(e), from: 'Wikidata' }));
+    const candidates = cands.slice(0, 4).map(c => `${c.label} (Wikidata ${c.qid}; ${c.desc}${c.domain ? '; website ' + c.domain : ''})`);
     if (!pick && !domain) {
-      const exact = list.filter(e => orgLike(e) && company(e) && normName(e.labels?.en?.value || '') === normName(name));
+      const exact = list.filter(e => !human(e) && orgLike(e) && (company(e) || claimVals(e, 'P856').length > 0) && isExact(e));
       if (exact.length === 1) pick = exact[0];
-      else if (exact.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one Wikidata item named ${name}; give the company website domain to choose` }, facts: [], candidates };
+      else if (exact.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one Wikidata item named ${name}; give the company website domain to choose` }, facts: [], candidates, cands };
     }
-    if (!pick) return { status: { ...base, state: 'not_found', detail: domain ? `no Wikidata item lists ${domain} as its official website` : `no Wikidata company item matches ${name} exactly; give the company website domain to pick the right one` }, facts: [], candidates };
+    if (!pick) return { status: { ...base, state: 'not_found', detail: domain ? `no Wikidata item lists ${domain} as its official website` : `no Wikidata company item matches ${name} exactly; give the company website domain to pick the right one` }, facts: [], candidates, cands };
     const e = pick;
     const url = `https://www.wikidata.org/wiki/${e.id}`;
     const as_of = e.modified ? dayOf(e.modified) : undefined;
@@ -442,9 +468,9 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     const labels: Record<string, string> = {};
     const idList = [...refIds].slice(0, 50);
     if (idList.length) {
-      const lab = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${idList.join('|')}&props=labels|claims&languages=en&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null }));
+      const lab = await getJson<{ entities?: Record<string, WdEntity> }>(`${WD_API}?action=wbgetentities&ids=${idList.join('|')}&props=labels|claims&languages=en|mul&format=json&origin=*`, deadline).catch(() => ({ status: 0, json: null }));
       for (const [id, ent] of Object.entries(lab.json?.entities || {})) {
-        labels[id] = ent.labels?.en?.value || id;
+        labels[id] = (ent.labels?.en?.value || ent.labels?.mul?.value) || id;
         // a person never appears: owners or parents that are humans (P31 = Q5) are left out
         if (claimVals(ent, 'P31').some(c => qid(c.mainsnak.datavalue?.value) === 'Q5')) labels[id] = '';
       }
@@ -452,7 +478,7 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     const L = (p: string, max = 3) => claimVals(e, p).map(c => labels[qid(c.mainsnak.datavalue?.value)]).filter(Boolean).slice(0, max);
     const facts: Fact[] = [];
     const add = (field: string, value: string, asOf?: string) => { if (value) facts.push({ field, value, source: 'wikidata', source_name: SOURCE_NAMES.wikidata, source_url: url, fetched_at, as_of: asOf || as_of }); };
-    add('Name in Wikidata', `${e.labels?.en?.value || e.id}${e.descriptions?.en?.value ? ': ' + clip(cleanText(e.descriptions.en.value), 120) : ''}`);
+    add('Name in Wikidata', `${(e.labels?.en?.value || e.labels?.mul?.value) || e.id}${(e.descriptions?.en?.value || e.descriptions?.mul?.value) ? ': ' + clip(cleanText(String(e.descriptions?.en?.value || e.descriptions?.mul?.value)), 120) : ''}`);
     add('Industry', L('P452').join(', '));
     add('Country', L('P17', 1).join(''));
     add('Headquarters (city)', L('P159', 1).join(''));
@@ -477,19 +503,23 @@ async function readWikidata(name: string, domain: string, deadline: Deadline): P
     add('Official website', website || '');
     const cik = claimVals(e, 'P5531').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
     const lei = claimVals(e, 'P1278').map(c => String(c.mainsnak.datavalue?.value || ''))[0];
-    return { status: { ...base, state: 'found', detail: `matched ${e.id}${domain ? ' by official website' : ' by exact name'}; item last edited ${as_of || 'date not given'}`, url }, facts, cik, lei, country: L('P17', 1)[0], industry: L('P452', 1)[0], website, ticker, candidates: [], by: domain ? 'website' : 'name', city: L('P159', 1)[0], label: e.labels?.en?.value || '' };
-  } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [], candidates: [] }; }
+    return { status: { ...base, state: 'found', detail: `matched ${e.id}${domain ? ' by official website' : ' by exact name'}; item last edited ${as_of || 'date not given'}`, url }, facts, cik, lei, country: L('P17', 1)[0], industry: L('P452', 1)[0], website, ticker, candidates: [], cands: cands.filter(c => c.qid !== e.id), by: domain ? 'website' : 'name', city: L('P159', 1)[0], label: (e.labels?.en?.value || e.labels?.mul?.value) || '' };
+  } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [], candidates: [], cands: [] }; }
 }
 
 // ---------- GLEIF ----------
 type GleifRec = { id: string; attributes: { lei: string; entity: { legalName: { name: string }; jurisdiction?: string; status?: string; legalAddress?: { city?: string; country?: string }; headquartersAddress?: { city?: string; country?: string }; legalForm?: { id?: string }; creationDate?: string }; registration: { status?: string; lastUpdateDate?: string; initialRegistrationDate?: string } } };
-async function readGleif(name: string, lei: string | undefined, country: string | undefined, deadline: Deadline, wdBy = ''): Promise<{ status: SourceStatus; facts: Fact[] }> {
+async function readGleif(name: string, wdP: Promise<WdOut>, deadline: Deadline, confirm: (legal: string) => Promise<boolean> = async () => false): Promise<{ status: SourceStatus; facts: Fact[] }> {
   const fetched_at = nowIso();
   const base = { id: 'gleif' as const, name: SOURCE_NAMES.gleif, fetched_at };
   try {
+    const nm = brandOf(name);
+    const fullP = nm ? getJson<{ data?: GleifRec[] }>(`https://api.gleif.org/api/v1/lei-records?filter[fulltext]=${encodeURIComponent(nm)}&page[size]=10`, deadline).catch(() => ({ status: 0, json: null })) : Promise.resolve({ status: 0, json: null });
+    const wd = await wdP;
+    const lei = wd.lei, country = wd.country, wdBy = wd.status.state === 'found' ? wd.by || '' : '';
     let recs: GleifRec[] = [];
     if (lei) { const r = await getJson<{ data?: GleifRec }>(`https://api.gleif.org/api/v1/lei-records/${encodeURIComponent(lei)}`, deadline); if (r.json?.data) recs = [r.json.data]; }
-    if (!recs.length && name) { const r = await getJson<{ data?: GleifRec[] }>(`https://api.gleif.org/api/v1/lei-records?filter[fulltext]=${encodeURIComponent(name)}&page[size]=10`, deadline); recs = (r.json?.data || []).filter(x => normStrict(x.attributes.entity.legalName.name) === normStrict(name) || (wdBy === 'website' && normName(x.attributes.entity.legalName.name) === normName(name))); }
+    if (!recs.length && nm) { const r = await fullP; recs = ((r.json as { data?: GleifRec[] } | null)?.data || []).filter(x => normStrict(x.attributes.entity.legalName.name) === normStrict(nm) || (wdBy === 'website' && normName(x.attributes.entity.legalName.name) === normName(nm))); }
     if (!recs.length) return { status: { ...base, state: 'not_found', detail: lei ? `LEI ${lei} not returned` : `no legal entity record whose legal name matches ${name}` }, facts: [] };
     const active = recs.filter(r => (r.attributes.entity.status || '').toUpperCase() === 'ACTIVE');
     const pool = active.length ? active : recs;
@@ -497,8 +527,15 @@ async function readGleif(name: string, lei: string | undefined, country: string 
     const inCountry = iso2 ? pool.filter(r => r.attributes.entity.headquartersAddress?.country === iso2 || r.attributes.entity.legalAddress?.country === iso2) : [];
     // a name match is never used on its own. It needs a tie: the LEI listed in Wikidata, or exactly one match in the
     // country of a Wikidata item that was itself matched by the company's own website domain.
-    const pick = lei ? pool[0] : wdBy === 'website' && inCountry.length === 1 ? inCountry[0] : undefined;
-    if (!pick && wdBy !== 'website') return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y has' : 'ies have'} a name like ${name}, but nothing ties ${pool.length === 1 ? 'it' : 'them'} to this company (no LEI in Wikidata, no Wikidata item matched by the website domain), so none is used` }, facts: [] };
+    let pick = lei ? pool[0] : wdBy === 'website' && inCountry.length === 1 ? inCountry[0] : undefined;
+    let how = lei ? ' (the LEI listed in Wikidata)' : ` by legal name and country ${iso2}, the country of the Wikidata item matched by the website`;
+    if (!pick) {
+      // round 3: an exact legal name that the company's own site prints (for example in its footer) ties the record
+      const ok = await Promise.all(pool.map(r => confirm(r.attributes.entity.legalName.name)));
+      const conf = pool.filter((_, i) => ok[i]);
+      if (conf.length === 1) { pick = conf[0]; how = " by exact legal name, printed on the company's own website"; }
+    }
+    if (!pick && wdBy !== 'website') return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y has' : 'ies have'} a name like ${name}, but nothing ties ${pool.length === 1 ? 'it' : 'them'} to this company (no LEI in Wikidata, no Wikidata item matched by the website domain, and the legal name is not printed on the company's own site), so none is used` }, facts: [] };
     if (!pick) return { status: { ...base, state: 'not_found', detail: `${pool.length} legal entit${pool.length === 1 ? 'y is' : 'ies are'} named ${name}${iso2 ? ` but ${inCountry.length === 0 ? 'none' : inCountry.length} in ${iso2}` : ' and the country is not known'}; not matched, to avoid the wrong company` }, facts: [] };
     const a = pick.attributes;
     const url = `https://search.gleif.org/#/record/${a.lei}`;
@@ -511,7 +548,7 @@ async function readGleif(name: string, lei: string | undefined, country: string 
     add('Registered headquarters (city, country)', [hq?.city, hq?.country].filter(Boolean).join(', '));
     add('Entity status', `${a.entity.status || 'not given'}; LEI registration ${a.registration.status || 'not given'}${a.registration.initialRegistrationDate ? ', first registered ' + dayOf(a.registration.initialRegistrationDate) : ''}`);
     const others = recs.length - 1;
-    return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${lei ? ' (the LEI listed in Wikidata)' : ` by legal name and country ${iso2}, the country of the Wikidata item matched by the website`}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
+    return { status: { ...base, state: 'found', detail: `matched LEI ${a.lei}${how}${others > 0 ? `; ${others} other entit${others === 1 ? 'y has' : 'ies have'} the same name` : ''}; record updated ${as_of || 'date not given'}`, url }, facts };
   } catch (err) { return { status: { ...base, state: 'unavailable', detail: reason(err) }, facts: [] }; }
 }
 const COUNTRY_ISO: Record<string, string> = { 'united states': 'US', 'united states of america': 'US', 'india': 'IN', 'united kingdom': 'GB', 'germany': 'DE', 'france': 'FR', 'singapore': 'SG', 'united arab emirates': 'AE', 'saudi arabia': 'SA', 'australia': 'AU', 'canada': 'CA', 'japan': 'JP', 'netherlands': 'NL', 'sweden': 'SE', 'switzerland': 'CH', 'spain': 'ES', 'italy': 'IT', 'ireland': 'IE', 'israel': 'IL', 'indonesia': 'ID', 'malaysia': 'MY', 'philippines': 'PH', 'vietnam': 'VN', 'thailand': 'TH', 'brazil': 'BR', 'mexico': 'MX', 'south africa': 'ZA', 'nigeria': 'NG', 'kenya': 'KE', 'egypt': 'EG', 'qatar': 'QA', 'denmark': 'DK', 'norway': 'NO', 'finland': 'FI', 'belgium': 'BE', 'austria': 'AT', 'poland': 'PL', 'new zealand': 'NZ', 'south korea': 'KR', 'china': 'CN', 'hong kong': 'HK', 'luxembourg': 'LU' };
@@ -569,32 +606,59 @@ async function readGdelt(name: string, deadline: Deadline): Promise<{ status: So
 
 // ---------- SEC EDGAR ----------
 let tickerCache: { at: number; rows: { cik: string; ticker: string; title: string }[] } | null = null;
-async function secTickers(deadline: Deadline) {
-  if (tickerCache && Date.now() - tickerCache.at < 6 * 3600 * 1000) return tickerCache.rows;
+let tickerFlight: Promise<{ cik: string; ticker: string; title: string }[]> | null = null;
+function secTickers(deadline: Deadline) {
+  if (tickerCache && Date.now() - tickerCache.at < 6 * 3600 * 1000) return Promise.resolve(tickerCache.rows);
+  if (!tickerFlight) { tickerFlight = secTickersFetch(deadline); tickerFlight.catch(() => null).finally(() => { tickerFlight = null; }); }
+  return tickerFlight;
+}
+async function secTickersFetch(deadline: Deadline) {
   const r = await getJson<Record<string, { cik_str: number; ticker: string; title: string }>>('https://www.sec.gov/files/company_tickers.json', deadline, SEC_UA);
   if (!r.json) throw new Error(r.status === 403 ? 'SEC refused the request (HTTP 403)' : `HTTP ${r.status}`);
   tickerCache = { at: Date.now(), rows: Object.values(r.json).map(x => ({ cik: String(x.cik_str), ticker: x.ticker, title: x.title })) };
   return tickerCache.rows;
 }
 type SecUnit = { end: string; val: number; fy?: number; fp?: string; form: string; filed: string; start?: string };
-async function readSec(name: string, cikIn: string | undefined, ticker: string | undefined, deadline: Deadline, domain = '', wdBy = '', wdCity = ''): Promise<{ status: SourceStatus; facts: Fact[]; filings: LookupResult['filings']; fye?: string; candidates?: string[] }> {
+async function readSec(name: string, cikReq: string | undefined, tickerReq: string | undefined, deadline: Deadline, domain: string, wdP: Promise<WdOut>, confirm: (legal: string) => Promise<boolean> = async () => false): Promise<{ status: SourceStatus; facts: Fact[]; filings: LookupResult['filings']; fye?: string; candidates?: string[]; cands?: Cand[]; assumed?: string }> {
   const fetched_at = nowIso();
   const base = { id: 'sec' as const, name: SOURCE_NAMES.sec, fetched_at };
   try {
+    // the SEC company list and Wikidata are read at the same time; a CIK or ticker listed in Wikidata wins
+    // the filings of a likely registrant are fetched while Wikidata is still being read (saves a round trip); used only if tied below
+    const subMemo = new Map<string, Promise<any[]>>();
+    const concepts = ['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'SellingGeneralAndAdministrativeExpense', 'OperatingIncomeLoss'];
+    const subFor = (ck: string) => { const k = ck.replace(/^0+/, ''); if (!subMemo.has(k)) { const c10 = k.padStart(10, '0'); const subUrl = `https://data.sec.gov/submissions/CIK${c10}.json`; subMemo.set(k, Promise.all([
+      getJson<{ name: string; website?: string; addresses?: { business?: { city?: string; stateOrCountry?: string } }; sicDescription?: string; fiscalYearEnd?: string; tickers?: string[]; filings?: { recent?: { form: string[]; filingDate: string[]; accessionNumber: string[]; primaryDocument: string[]; items?: string[] } } }>(subUrl, deadline, SEC_UA),
+      ...concepts.map(k => getJson<{ units?: { USD?: SecUnit[] } }>(`https://data.sec.gov/api/xbrl/companyconcept/CIK${c10}/us-gaap/${k}.json`, deadline, SEC_UA).catch(() => ({ status: 0, json: null }))),
+    ])); } return subMemo.get(k) as Promise<any[]>; };
+    const rowsEarly = cikReq ? null : await secTickers(deadline).catch(() => null);
+    if (cikReq) subFor(cikReq);
+    else if (rowsEarly) { const n0 = normStrict(brandOf(name)); const ex = rowsEarly.filter(r => normStrict(r.title) === n0); const byT0 = tickerReq ? rowsEarly.find(r => r.ticker.toUpperCase() === tickerReq.toUpperCase()) : undefined; const pre = !ex.length && n0.length >= 3 ? rowsEarly.filter(r => normStrict(r.title).startsWith(n0 + ' ')) : []; const sp = byT0 || (new Set(ex.map(x => x.cik)).size === 1 ? ex[0] : undefined) || (new Set(pre.map(x => x.cik)).size === 1 ? pre[0] : undefined); if (sp) subFor(String(sp.cik)); }
+    const [rowsPre, wd] = [rowsEarly, await wdP];
+    const cikIn = cikReq || wd.cik;
+    const ticker = tickerReq || wd.ticker;
+    const wdBy = wd.status.state === 'found' ? wd.by || '' : '';
+    const wdCity = wd.city || '';
     let cik = cikIn ? cikIn.replace(/^0+/, '') : '';
     let nameOnly = false;
     let secCand: string[] = [];
     let tie = '';
+    let exactOne = false;
+    let assumed = '';
+    let secCands: Cand[] = [];
     if (!cik) {
-      const rows = await secTickers(deadline);
+      if (!rowsPre) throw new Error('the SEC company list could not be read');
+      const rows = rowsPre;
       const byT = ticker ? rows.find(r => r.ticker.toUpperCase() === ticker.toUpperCase()) : undefined;
-      const n = normStrict(name);
+      const n = normStrict(brandOf(name));
       const uniq = (xs: typeof rows) => [...new Map(xs.map(x => [x.cik, x])).values()];
       const byN = uniq(rows.filter(r => normStrict(r.title) === n));
       const byP = n.length >= 3 ? uniq(rows.filter(r => normStrict(r.title).startsWith(n + ' '))) : [];
       const pool = byN.length ? byN : byP;
       const cands = pool.slice(0, 4).map(r => `${cleanText(r.title)} (SEC CIK ${r.cik}, ticker ${r.ticker})`);
-      if (!byT && pool.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one SEC registrant has a name starting ${name}: ${cands.join('; ')}; none is used without the domain or ticker` }, facts: [], filings: [], candidates: cands };
+      secCands = pool.slice(0, 4).map(r => ({ label: cleanText(r.title), desc: `US SEC registrant, ticker ${r.ticker}`, cik: r.cik, ticker: r.ticker, exact: byN.some(x => x.cik === r.cik), from: 'SEC EDGAR' }));
+      exactOne = byN.length === 1;
+      if (!byT && pool.length > 1) return { status: { ...base, state: 'not_found', detail: `more than one SEC registrant has a name starting ${name}: ${cands.join('; ')}; none is used without the domain or ticker` }, facts: [], filings: [], candidates: cands, cands: secCands };
       const hit = byT || pool[0];
       if (hit && !byT) nameOnly = true;
       if (!hit) return { status: { ...base, state: 'not_found', detail: `no exact name match in the SEC EDGAR company list for ${name}${ticker ? ` or ticker ${ticker}` : ''} (EDGAR lists US listed and US registered companies; give the ticker if it is listed)` }, facts: [], filings: [] };
@@ -603,11 +667,7 @@ async function readSec(name: string, cikIn: string | undefined, ticker: string |
     }
     const c10 = cik.padStart(10, '0');
     const subUrl = `https://data.sec.gov/submissions/CIK${c10}.json`;
-    const concepts = ['Revenues', 'RevenueFromContractWithCustomerExcludingAssessedTax', 'SellingGeneralAndAdministrativeExpense', 'OperatingIncomeLoss'];
-    const [sub, ...con] = await Promise.all([
-      getJson<{ name: string; website?: string; addresses?: { business?: { city?: string; stateOrCountry?: string } }; sicDescription?: string; fiscalYearEnd?: string; tickers?: string[]; filings?: { recent?: { form: string[]; filingDate: string[]; accessionNumber: string[]; primaryDocument: string[]; items?: string[] } } }>(subUrl, deadline, SEC_UA),
-      ...concepts.map(k => getJson<{ units?: { USD?: SecUnit[] } }>(`https://data.sec.gov/api/xbrl/companyconcept/CIK${c10}/us-gaap/${k}.json`, deadline, SEC_UA).catch(() => ({ status: 0, json: null }))),
-    ]);
+    const [sub, ...con] = await subFor(cik) as [{ status: number; json: any }, ...{ status: number; json: { units?: { USD?: SecUnit[] } } | null }[]];
     if (!sub.json) return { status: { ...base, state: 'unavailable', detail: sub.status === 403 ? 'SEC refused the request (HTTP 403)' : `HTTP ${sub.status}` }, facts: [], filings: [] };
     const s = sub.json;
     if (nameOnly) {
@@ -617,9 +677,21 @@ async function readSec(name: string, cikIn: string | undefined, ticker: string |
       const city = (x: string) => plain(x).replace(/\bcity\b/g, '').replace(/[^a-z]/g, '');
       const secCity = s.addresses?.business?.city || '';
       const cityOk = wdBy === 'website' && Boolean(wdCity) && Boolean(secCity) && city(wdCity) === city(secCity);
-      tie = siteOk ? 'the website listed in EDGAR' : 'the same headquarters city as the Wikidata item matched by the website';
-      if (!siteOk && !cityOk) {
-        return { status: { ...base, state: 'not_found', detail: `an SEC registrant named ${cleanText(s.name)} (CIK ${cik}${secCity ? ', business address ' + cleanText(secCity) : ''}) has a matching name, but nothing ties it to ${domain || name} (no matching website, ticker, Wikidata CIK or headquarters city), so it is not used` }, facts: [], filings: [], candidates: secCand };
+      // round 3: or the company's own site prints this exact legal name; or no website was given and the name typed is
+      // exactly this registrant's legal name (the only exact match in EDGAR), which is then stated as an assumption
+      const legalOk = !siteOk && !cityOk && domain ? await confirm(s.name) : false;
+      // or: the only exact legal name match in EDGAR, an active filer, whose name equals the website name (figma.com and Figma, Inc.),
+      // and no country conflict with Wikidata
+      const st = s.addresses?.business?.stateOrCountry || '';
+      const usState = /^(A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY])$/.test(st);
+      const conflict = Boolean(wd.country) && !/united states/i.test(wd.country || '') && usState;
+      const recentForms = (s.filings?.recent?.form || []).map((f: string, i: number) => ({ f, d: s.filings?.recent?.filingDate[i] || '' })).filter((x: { f: string; d: string }) => /^(10-K|10-Q|8-K|20-F|S-1|6-K)$/.test(x.f) && Date.now() - Date.parse(x.d) < 730 * 86400000).length;
+      const domainOk = !siteOk && !cityOk && !legalOk && Boolean(domain) && exactOne && compact(normStrict(s.name)) === compact(domain.split('.')[0]) && recentForms > 0 && !conflict;
+      const exactAssume = !siteOk && !cityOk && !legalOk && !domainOk && !domain && exactOne && recentForms > 0;
+      tie = siteOk ? 'the website listed in EDGAR' : cityOk ? 'the same headquarters city as the Wikidata item matched by the website' : legalOk ? "its exact legal name, printed on the company's own website" : domainOk ? `its exact legal name, the only one in EDGAR, matching the website name ${domain}` : 'an exact legal name match (no website given)';
+      if (exactAssume) assumed = `${cleanText(s.name)} (SEC CIK ${cik}), the only SEC registrant whose legal name is exactly "${cleanText(brandOf(name))}"`;
+      if (!siteOk && !cityOk && !legalOk && !domainOk && !exactAssume) {
+        return { status: { ...base, state: 'not_found', detail: `an SEC registrant named ${cleanText(s.name)} (CIK ${cik}${secCity ? ', business address ' + cleanText(secCity) : ''}) has a matching name, but nothing ties it to ${domain || name} (no matching website, ticker, Wikidata CIK, headquarters city or legal name on its site), so it is not used` }, facts: [], filings: [], candidates: secCand, cands: secCands };
       }
     }
     const browse = `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c10}`;
@@ -636,7 +708,17 @@ async function readSec(name: string, cikIn: string | undefined, ticker: string |
         const acc = rec.accessionNumber[i].replace(/-/g, '');
         filings.push({ form: rec.form[i], date: rec.filingDate[i], items: rec.items?.[i] || '', url: `https://www.sec.gov/Archives/edgar/data/${cik}/${acc}/${rec.primaryDocument[i]}` });
       }
-      const k = rec.form.findIndex(f => f === '10-K' || f === '20-F');
+      // read what each recent 8-K item actually says (first sentences of the item), so a filing is never described by its code alone
+      const want = ['1.01', '2.01', '2.05', '1.05', '1.02', '2.06', '5.02', '8.01'];
+      const tgt = filings.filter(f => f.form === '8-K' && Date.now() - Date.parse(f.date) < 365 * 86400000 && f.items.split(',').some(i => want.includes(i))).slice(0, 3);
+      await Promise.all(tgt.map(async f => {
+        try {
+          const r = await getText(f.url, { deadline, ua: SEC_UA, maxBytes: 700_000, ms: 3000 });
+          const it = want.find(i => f.items.split(',').includes(i)) as string;
+          if (r.status === 200) { const sm = itemSummary(r.text, it); if (sm) f.summary = sm; }
+        } catch { /* the item code is still shown */ }
+      }));
+      const k = rec.form.findIndex((f: string) => f === '10-K' || f === '20-F');
       if (k >= 0) add('Latest annual report', `${rec.form[k]} filed ${rec.filingDate[k]}`, rec.filingDate[k]);
     }
     const annual = (u?: SecUnit[]) => (u || []).filter(x => (x.form === '10-K' || x.form === '20-F') && x.fp === 'FY' && x.start && (Date.parse(x.end) - Date.parse(x.start)) > 300 * 86400000).sort((a, b) => b.end.localeCompare(a.end) || b.filed.localeCompare(a.filed));
@@ -655,7 +737,7 @@ async function readSec(name: string, cikIn: string | undefined, ticker: string |
     if (op) add('Operating income or loss (filed)', `${money(op.val)} for the year ended ${op.end}, ${op.form} filed ${op.filed}`, op.filed, conceptUrl(concepts[3]));
     const last = rec?.filingDate?.[0];
     if (last && Date.now() - Date.parse(last) > 540 * 86400000) add('SEC filing activity', `last filing on ${last}; nothing filed since, so it may no longer be a listed or reporting company`, last);
-    return { status: { ...base, state: 'found', detail: `CIK ${cik}${nameOnly ? ' (name match tied by ' + tie + ')' : ticker ? ' (by ticker ' + ticker.toUpperCase() + ')' : ' (CIK listed in Wikidata)'}; ${filings.length} recent filings listed`, url: browse }, facts, filings, fye };
+    return { status: { ...base, state: 'found', detail: `CIK ${cik}${nameOnly ? ' (name match tied by ' + tie + ')' : ticker ? ' (by ticker ' + ticker.toUpperCase() + ')' : cikIn ? ' (CIK listed in Wikidata or chosen as a candidate)' : ''}; ${filings.length} recent filings listed`, url: browse }, facts, filings, fye, assumed: assumed || undefined };
   } catch (err) { const m = err instanceof Error ? err.message : ''; return { status: { ...base, state: 'unavailable', detail: /SEC refused|HTTP/.test(m) ? m : reason(err) }, facts: [], filings: [] }; }
 }
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -664,51 +746,112 @@ export const SEC_8K_ITEMS: Record<string, string> = { '1.01': 'material agreemen
 // ---------- orchestrator ----------
 const cache = new Map<string, { at: number; value: LookupResult }>();
 const GENERIC_NAME = /\b(unnamed|anonymous|undisclosed|confidential|series [a-f]|startup|start-up|scale-?up|prospect)\b|^(a|an|some|our|their|one)\s/i;
-export interface LookupRequest { name?: string; domain?: string; ticker?: string; pages?: string[]; sec?: boolean; news?: boolean }
+export interface LookupRequest { name?: string; domain?: string; ticker?: string; cik?: string; pages?: string[]; sec?: boolean; news?: boolean; nested?: boolean; budget?: number; context?: string }
+const skippedResult = (name: string, domain: string, detail: string): LookupResult => { const at = nowIso(); return { query: { name, domain }, started_at: at, sources: (['website', 'wikidata', 'gleif', 'sec'] as SourceId[]).map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped' as const, detail, fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 }; };
+export const lookupsOff = () => Boolean((globalThis as { HELIX_LOOKUP_OFF?: boolean }).HELIX_LOOKUP_OFF || (typeof process !== 'undefined' && process.env?.HELIX_LOOKUP_OFF === '1'));
+function mergeCands(xs: Cand[]): Cand[] {
+  const out: Cand[] = [];
+  for (const c of xs) {
+    const d = c.domain ? normaliseDomain(c.domain) : '';
+    const same = out.find(o => (d && o.domain && normaliseDomain(o.domain) === d) || (c.cik && o.cik === c.cik) || (c.qid && o.qid === c.qid));
+    if (same) { same.domain ||= d || undefined; same.cik ||= c.cik; same.ticker ||= c.ticker; same.qid ||= c.qid; same.exact ||= c.exact; if (!same.desc || same.desc === 'no description') same.desc = c.desc; if (!same.from.includes(c.from)) same.from += ' and ' + c.from; }
+    else out.push({ ...c, domain: d || undefined });
+  }
+  return out;
+}
+export function candLine(c: Cand): string { return `${c.label}${c.domain ? ' (' + c.domain + ')' : ''}${c.ticker ? ', ticker ' + c.ticker : ''}: ${c.desc} [found in ${c.from}]`; }
 export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const name = cleanText(String(req.name || '')).slice(0, 120);
   let domain = normaliseDomain(String(req.domain || ''));
   const pages = req.pages && req.pages.length ? req.pages : ['about', 'newsroom', 'careers', 'security'];
-  const key = JSON.stringify([name.toLowerCase(), domain, pages, req.ticker || '']);
+  const key = JSON.stringify([name.toLowerCase(), domain, pages, req.ticker || '', req.cik || '', Boolean(req.nested)]);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-  if ((globalThis as { HELIX_LOOKUP_OFF?: boolean }).HELIX_LOOKUP_OFF) {
-    const at = nowIso();
-    return { query: { name, domain }, started_at: at, sources: (['website', 'wikidata', 'gleif', 'sec'] as SourceId[]).map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped' as const, detail: 'lookups are off in this offline test run', fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
-  }
-  if (!domain && (!name || GENERIC_NAME.test(name))) {
-    const at = nowIso();
-    const detail = name ? 'the name given describes a company but does not name one; give the company name or its website domain' : 'no company name or domain given';
-    return { query: { name, domain }, started_at: at, sources: (['website', 'wikidata', 'gleif', 'sec'] as SourceId[]).map(id => ({ id, name: SOURCE_NAMES[id], state: 'skipped' as const, detail, fetched_at: at })), facts: [], pages: [], news: [], filings: [], candidates: [], dropped_blocks: 0 };
-  }
-  droppedCounter = 0;
-  const deadline = new Deadline(TOTAL_MS);
+  if (lookupsOff()) return skippedResult(name, domain, 'lookups are off in this offline test run');
+  if (!domain && (!name || GENERIC_NAME.test(name))) return skippedResult(name, domain, name ? 'the name given describes a company but does not name one; give the company name or its website domain' : 'no company name or domain given');
+  const t0 = Date.now();
+  const deadline = new Deadline(req.budget ?? TOTAL_MS);
   const started_at = nowIso();
   // Every source starts at once so the total time is the slowest source, not the sum. Wikidata can add the domain,
   // the SEC CIK and the LEI; those are used when they arrive in time.
   const wdP = readWikidata(name, domain, deadline);
   let siteP = domain ? readWebsite(domain, pages, deadline) : null;
+  const jobsGuessP = req.nested ? Promise.resolve([] as (JobsRead | null)[]) : startJobs(name, domain, deadline);
+  const probeP = !domain && !req.nested && !req.cik ? probeBrandDomains(name, deadline) : Promise.resolve([] as Cand[]);
   if (req.sec !== false) secTickers(deadline).catch(() => null);
+  let siteDoneP: Promise<{ status: SourceStatus; pages: PageRead[]; news?: NewsItem[] }> | null = siteP;
+  const confirm = async (legal: string) => siteNamesLegal(siteDoneP ? (await siteDoneP).pages : [], legal);
+  const gleifP = name ? readGleif(name, wdP, deadline, confirm) : null;
+  const secP = req.sec !== false && (name || req.cik) ? readSec(name, req.cik, req.ticker, deadline, domain, wdP, confirm) : null;
   const wd = await wdP;
-  if (!domain && wd.website) { domain = normaliseDomain(wd.website); if (domain) siteP = readWebsite(domain, pages, deadline); }
+  if (!domain && wd.website) { domain = normaliseDomain(wd.website); if (domain) { siteP = readWebsite(domain, pages, deadline); siteDoneP = siteP; } }
   const label = name || (wd.facts[0]?.value || '').split(':')[0];
   const wdBy = wd.status.state === 'found' ? wd.by || '' : '';
-  const gleifP = label || wd.lei ? readGleif(label, wd.lei, wd.country, deadline, wdBy) : null;
-  const secP = req.sec !== false && (label || wd.cik) ? readSec(label, wd.cik, req.ticker || wd.ticker, deadline, domain, wdBy, wd.city || '') : null;
-  const [site, gleif, sec] = await Promise.all([
-    siteP ?? Promise.resolve({ status: { id: 'website' as const, name: SOURCE_NAMES.website, state: 'skipped' as const, detail: req.domain ? 'the domain given is not a public website name (IP addresses, local and internal names are never fetched)' : 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] as PageRead[] }),
+  const noSite = { status: { id: 'website' as const, name: SOURCE_NAMES.website, state: 'skipped' as const, detail: req.domain ? 'the domain given is not a public website name (IP addresses, local and internal names are never fetched)' : 'no website domain given and none found in Wikidata', fetched_at: nowIso() }, pages: [] as PageRead[] };
+  const siteDone = siteP ?? Promise.resolve(noSite);
+  const site = await siteDone;
+  // a thin site that links to the same brand on another domain (circles.life to circles.co): read that one too
+  if (domain && site.status.state === 'found' && site.pages.length < 3 && deadline.left() > 2500) {
+    const root = compact(domain.split('.')[0]);
+    const linkedSister = (site.pages[0]?.ext || []).map(h => h.replace(/^www\./, '')).find(h => h !== domain && !sameSite(h, domain) && compact(h.split('.')[0]) === root && h.split('.').length === 2);
+    // not linked: the same name on .co or .com is read only if its own pages name the domain given (circles.co names Circles.Life)
+    const tryOn = linkedSister ? [linkedSister] : ['co', 'com'].map(t => `${domain.split('.')[0]}.${t}`).filter(h => h !== domain).slice(0, 1);
+    const sister = tryOn[0];
+    if (sister) {
+      const more = await readWebsite(sister, pages, deadline).catch(() => null);
+      const backLink = (x: { pages: PageRead[] }) => x.pages.some(p => (p.text || '').toLowerCase().includes(domain.toLowerCase()) || (p.blocks || []).some(b => b.toLowerCase().includes(domain.toLowerCase())));
+      if (more && more.status.state === 'found' && (linkedSister || backLink(more))) {
+        site.pages.push(...more.pages);
+        (site as { news?: NewsItem[] }).news = [...((site as { news?: NewsItem[] }).news || []), ...(more.news || [])];
+        site.status = { ...site.status, detail: `${site.status.detail}; also read ${sister}, the same brand's ${linkedSister ? `site linked from ${domain}` : `company site, whose own pages name ${domain}`} (${more.status.detail})` };
+      }
+    }
+  }
+  const links = [...new Set(site.pages.flatMap(p => p.boards || []))];
+  const ghLinks = [...new Set(site.pages.flatMap(p => p.gh || []))];
+  const france = /^france$/i.test(wd.country || '') || /\.fr$/.test(domain);
+  const [gleif, sec, jobs, gh, fr] = await Promise.all([
     gleifP ?? Promise.resolve({ status: { id: 'gleif' as const, name: SOURCE_NAMES.gleif, state: 'skipped' as const, detail: 'no company name to search', fetched_at: nowIso() }, facts: [] as Fact[] }),
     secP ?? Promise.resolve(null),
+    req.nested ? Promise.resolve(null) : finishJobs(label, links, jobsGuessP, deadline, wd.country || ''),
+    req.nested ? Promise.resolve(null) : readGithub(label, domain, ghLinks, deadline),
+    france && !req.nested ? readFrance(label, wd.city || '', deadline) : Promise.resolve(null),
   ]);
+  // no country in Wikidata, but most open roles sit in France: the French register is checked too
+  let fr2 = fr;
+  if (!fr2 && !req.nested && !wd.country && jobs?.jobs && boardInCountry(jobs.jobs, 'france') && deadline.left() > 1200) fr2 = await readFrance(label, (jobs.jobs.locs.find(([l]) => /paris|lyon|lille|toulouse|nantes|marseille|bordeaux/i.test(l))?.[0] || '').split(/[,;]/)[0], deadline);
   const sources: SourceStatus[] = [site.status, wd.status, gleif.status];
   if (sec) sources.push(sec.status);
+  if (jobs) sources.push(jobs.status);
+  if (gh) sources.push(gh.status);
+  if (fr2) sources.push(fr2.status);
   const news: NewsItem[] = [...((site as { news?: NewsItem[] }).news || [])].sort((a, b) => b.date.localeCompare(a.date));
-  const facts: Fact[] = [...wd.facts, ...gleif.facts, ...(sec?.facts || [])];
-  const result: LookupResult = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: [...wd.candidates, ...(sec?.candidates || [])], dropped_blocks: site.pages.reduce((n, p) => n + (p.dropped || 0), 0) };
-  // a bare name with no domain that matches nothing for sure but has candidates: the tool asks which one is meant
-  const secCands = sec?.candidates || [];
-  result.ambiguous = !req.domain && sec?.status.state !== 'found' && (secCands.length > 0 || (wd.status.state !== 'found' && result.candidates.length > 0));
-  if (result.ambiguous && wd.status.state === 'found') result.candidates.unshift(`${cleanText(wd.label || label)} (Wikidata ${(wd.status.url || '').split('/').pop()}${wd.website ? '; website ' + normaliseDomain(wd.website) : ''})`);
+  const facts: Fact[] = [...wd.facts, ...gleif.facts, ...(sec?.facts || []), ...(fr2?.facts || [])];
+  let result: LookupResult = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: [...wd.candidates, ...(sec?.candidates || [])], dropped_blocks: site.pages.reduce((n, p) => n + (p.dropped || 0), 0), jobs: jobs?.jobs, github: gh?.gh };
+  if (sec?.assumed) result.assumed = sec.assumed;
+  // Round 3: a bare name that could be more than one company. The tool states which one it assumed, answers for it,
+  // and gives short facts for up to two others, each kept apart. It never merges facts across candidates.
+  if (!req.domain && !req.nested && !req.cik) {
+    const probes = await probeP;
+    const self: Cand[] = wd.status.state === 'found' ? [{ label: cleanText(wd.label || label), desc: clip(cleanText((wd.facts[0]?.value || '').split(': ').slice(1).join(': ') || 'Wikidata item'), 90), domain: domain || undefined, cik: wd.cik, qid: (wd.status.url || '').split('/').pop(), exact: true, from: 'Wikidata' }] : sec?.status.state === 'found' ? [{ label: cleanText((sec.facts[0]?.value || label).split(' (CIK')[0]), desc: 'US SEC registrant', cik: /CIK (\d+)/.exec(sec.status.detail)?.[1], exact: true, from: 'SEC EDGAR' }] : [];
+    const cands = mergeCands([...self, ...(wd.cands || []), ...(sec?.cands || []), ...probes]);
+    result.cands = cands;
+    result.candidates = cands.map(candLine);
+    const exact = cands.filter(c => c.exact);
+    const primaryKnown = self.length > 0;
+    if (exact.length >= 2 || (!primaryKnown && cands.length >= 1)) {
+      // no candidate is picked for the user: up to three are looked up side by side and each keeps its own facts
+      const ctx = new Set(String(req.context || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3));
+      const score = (c: Cand) => (c.exact ? 4 : 0) + (c.cik ? 2 : 0) + (c.domain ? 1 : 0) + c.desc.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 3 && ctx.has(w)).length * 2;
+      const ranked = [...cands].filter(c => c.domain || c.cik).sort((x, y) => score(y) - score(x)).slice(0, 3);
+      const budget = Math.max(2500, Math.min(4500, 8800 - (Date.now() - t0)));
+      const nest = (c: Cand) => companyLookup({ name: c.label, domain: c.domain, cik: c.cik, pages: ['newsroom', 'about'], nested: true, budget, sec: Boolean(c.cik) });
+      const alts = await Promise.all(ranked.map(nest));
+      const weight = (x: LookupResult) => x.facts.length + x.filings.length + x.news.length + x.pages.reduce((n, p) => n + p.dated_items.length + (p.blocks.length ? 1 : 0), 0);
+      const order = alts.map((x, i) => ({ x, c: ranked[i] })).sort((m, n) => weight(n.x) - weight(m.x));
+      result = { ...result, facts: [], pages: [], news: [], filings: [], jobs: undefined, github: undefined, ambiguous: true, cands, candidates: cands.map(candLine), alternates: order.map(o => ({ ...o.x, assumed: candLine(o.c) })) };
+    }
+  }
   // a lookup that hit a timeout is not cached, so the next call tries again
   if (!sources.some(s => s.state === 'unavailable' && /timed out|budget/.test(s.detail))) cache.set(key, { at: Date.now(), value: result });
   if (cache.size > 200) { const first = cache.keys().next().value; if (first !== undefined) cache.delete(first); }
@@ -716,3 +859,228 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
 }
 
 export function foundCount(r: LookupResult): number { return r.sources.filter(s => s.state === 'found').length; }
+
+// ---------- round 3 (4 Dec 2026): keyless sources for private and non-US companies ----------
+// Public job board APIs, GitHub organisation activity and the French company register. Each is a documented public
+// endpoint that needs no key. A board or organisation is used only when the company's own pages link to it, or when its
+// own name (or listed website) matches the company exactly; a guessed name alone is never enough.
+export interface JobRow { title: string; dept: string; loc: string; date: string }
+export interface JobsRead { board: string; slug: string; url: string; total: number; depts: [string, number][]; locs: [string, number][]; titles: JobRow[]; newest?: string; fetched_at: string; how: string }
+export interface GithubRead { org: string; url: string; repos: number; pushed30: number; langs: [string, number][]; recent: { name: string; pushed: string; lang: string }[]; fetched_at: string; how: string }
+const BOARD_LINK: [string, RegExp][] = [
+  ['greenhouse', /(?:boards|job-boards)(?:\.eu)?\.greenhouse\.io\/(?:embed\/job_board(?:\/js)?\?for=)?([a-z0-9_-]{2,60})/gi],
+  ['lever', /jobs\.(?:eu\.)?lever\.co\/([a-z0-9_.-]{2,60})/gi],
+  ['ashby', /jobs\.ashbyhq\.com\/([a-z0-9_.%-]{2,60})/gi],
+  ['workable', /apply\.workable\.com\/([a-z0-9_-]{2,60})/gi],
+  ['smartrecruiters', /(?:careers|jobs)\.smartrecruiters\.com\/([A-Za-z0-9_-]{2,60})/gi],
+];
+export function boardLinks(html: string): string[] {
+  const out = new Set<string>();
+  for (const [p, re] of BOARD_LINK) for (const m of html.matchAll(re)) { const s = decodeURIComponent(m[1]).toLowerCase(); if (!/^(api|embed|js|v1|jobs|careers|static|assets)$/.test(s)) out.add(`${p}:${s}`); }
+  return [...out].slice(0, 6);
+}
+export function githubLinks(html: string): string[] {
+  const out = new Set<string>();
+  for (const m of html.matchAll(/https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9-]{2,39})(?=["'\/?#\s])/g)) { const s = m[1].toLowerCase(); if (!/^(features|about|login|join|orgs|sponsors|topics|marketplace|pricing|enterprise|security|site|contact|explore|apps|settings|collections|trending|customer-stories|readme|github)$/.test(s)) out.add(s); }
+  return [...out].slice(0, 3);
+}
+export function legalNames(text: string): string[] {
+  const out = new Set<string>();
+  const re = /(?:©|\(c\)|copyright)\s*(?:20\d\d(?:\s*[-,]\s*20\d\d)?\s*)?([A-Z][A-Za-z0-9&.,' -]{1,60}?\b(?:Inc|Ltd|Limited|LLC|GmbH|SAS|Pte\.? Ltd|Pvt\.? Ltd|Private Limited|plc|PLC|Corp|Corporation|B\.V|AG|Tbk|FZ-LLC|FZE|SA)\b\.?)/gi;
+  for (const m of text.matchAll(re)) out.add(m[1].trim());
+  return [...out].slice(0, 4);
+}
+const flatName = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+// the company's own home page or footer prints this exact legal name
+export function siteNamesLegal(pages: PageRead[], legal: string): boolean {
+  const want = flatName(legal);
+  if (want.split(' ').length < 2) return false;
+  return pages.some(p => (p.legal || []).some(l => flatName(l) === want) || (p.text ? ` ${flatName(p.text)} `.includes(` ${want} `) : false));
+}
+const brandOf = (name: string) => cleanText(name.replace(/\([^)]*\)/g, ' ')).trim();
+const compact = (s: string) => normStrict(s).replace(/[^a-z0-9]/g, '');
+const nameMatches = (board: string, brand: string) => { const a = normStrict(board), b = normStrict(brand); return Boolean(a && b) && (a === b || a.startsWith(b + ' ') || a.replace(/ /g, '') === b.replace(/ /g, '')); };
+function tally(xs: string[], n = 5): [string, number][] { const m = new Map<string, number>(); for (const x of xs) { const k = x.trim(); if (k) m.set(k, (m.get(k) || 0) + 1); } return [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n); }
+const okTitle = (t: string) => t.length >= 3 && t.length <= 140 && !INSTRUCTION.test(t) && !EMAIL.test(t);
+async function oneBoard(provider: string, slug: string, brand: string, trusted: boolean, deadline: Deadline): Promise<JobsRead | null> {
+  const fetched_at = nowIso();
+  const ms = 3500;
+  const s = encodeURIComponent(slug);
+  try {
+    let rows: JobRow[] = [];
+    let url = '';
+    let wdTotal = 0;
+    if (provider === 'greenhouse') {
+      const [b, d] = await Promise.all([getJson<{ name?: string }>(`https://boards-api.greenhouse.io/v1/boards/${s}`, deadline, UA, ms), getJson<{ departments?: { name: string; jobs: { id: number; title: string; location?: { name?: string }; updated_at?: string }[] }[] }>(`https://boards-api.greenhouse.io/v1/boards/${s}/departments`, deadline, UA, ms)]);
+      if (!b.json || !d.json || (!trusted && !nameMatches(b.json.name || '', brand))) return null;
+      const seen = new Set<number>();
+      for (const dep of d.json.departments || []) for (const j of dep.jobs || []) { if (seen.has(j.id)) continue; seen.add(j.id); rows.push({ title: cleanText(j.title || ''), dept: cleanText(dep.name || ''), loc: cleanText(j.location?.name || ''), date: (j.updated_at || '').slice(0, 10) }); }
+      url = `https://boards.greenhouse.io/${slug}`;
+    } else if (provider === 'lever') {
+      if (!trusted) return null;
+      const r = await getJson<{ text: string; categories?: { department?: string; team?: string; location?: string }; createdAt?: number }[]>(`https://api.lever.co/v0/postings/${s}?mode=json`, deadline, UA, ms);
+      if (!Array.isArray(r.json)) return null;
+      rows = r.json.map(j => ({ title: cleanText(j.text || ''), dept: cleanText(j.categories?.department || j.categories?.team || ''), loc: cleanText(j.categories?.location || ''), date: j.createdAt ? new Date(j.createdAt).toISOString().slice(0, 10) : '' }));
+      url = `https://jobs.lever.co/${slug}`;
+    } else if (provider === 'ashby') {
+      if (!trusted) return null;
+      const r = await getJson<{ jobs?: { title: string; department?: string; team?: string; location?: string; publishedAt?: string }[] }>(`https://api.ashbyhq.com/posting-api/job-board/${s}`, deadline, UA, ms);
+      if (!r.json?.jobs) return null;
+      rows = r.json.jobs.map(j => ({ title: cleanText(j.title || ''), dept: cleanText(j.department || j.team || ''), loc: cleanText(j.location || ''), date: (j.publishedAt || '').slice(0, 10) }));
+      url = `https://jobs.ashbyhq.com/${slug}`;
+    } else if (provider === 'workable') {
+      const r = await getJson<{ name?: string; jobs?: { title: string; department?: string; city?: string; country?: string; published_on?: string; created_at?: string }[] }>(`https://apply.workable.com/api/v1/widget/accounts/${s}`, deadline, UA, ms);
+      if (!r.json || (!trusted && !nameMatches(r.json.name || '', brand))) return null;
+      rows = (r.json.jobs || []).map(j => ({ title: cleanText(j.title || ''), dept: cleanText(j.department || ''), loc: cleanText([j.city, j.country].filter(Boolean).join(', ')), date: (j.published_on || j.created_at || '').slice(0, 10) }));
+      url = `https://apply.workable.com/${slug}/`;
+    } else if (provider === 'workday') {
+      // Workday career sites (tenant.wdN.myworkdayjobs.com/Site): only when linked from the company's own pages
+      if (!trusted) return null;
+      const m = /^([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com\/(?:[a-z]{2}-[a-z]{2}\/)?([a-z0-9_-]+)$/i.exec(slug);
+      if (!m) return null;
+      const t = Math.min(ms, deadline.left());
+      if (t < 500) return null;
+      const res = await fetch(`https://${m[1]}.${m[2]}.myworkdayjobs.com/wday/cxs/${m[1]}/${m[3]}/jobs`, { method: 'POST', headers: { 'user-agent': UA, 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify({ limit: 20, offset: 0, searchText: '', appliedFacets: {} }), signal: AbortSignal.timeout(t) });
+      if (!res.ok) return null;
+      const j = await res.json() as { total?: number; jobPostings?: { title?: string; locationsText?: string }[] };
+      rows = (j.jobPostings || []).map(x => ({ title: cleanText(x.title || ''), dept: '', loc: cleanText(/^\d+ locations?$/i.test(x.locationsText || '') ? '' : x.locationsText || ''), date: '' }));
+      wdTotal = typeof j.total === 'number' ? j.total : 0;
+      url = `https://${m[1]}.${m[2]}.myworkdayjobs.com/${m[3]}`;
+    } else if (provider === 'smartrecruiters') {
+      const r = await getJson<{ totalFound?: number; content?: { name: string; department?: { label?: string }; location?: { city?: string; country?: string }; releasedDate?: string; company?: { name?: string } }[] }>(`https://api.smartrecruiters.com/v1/companies/${s}/postings?limit=100`, deadline, UA, ms);
+      const c = r.json?.content || [];
+      if (!c.length || (!trusted && !nameMatches(c[0].company?.name || '', brand))) return null;
+      rows = c.map(j => ({ title: cleanText(j.name || ''), dept: cleanText(j.department?.label || ''), loc: cleanText([j.location?.city, j.location?.country].filter(Boolean).join(', ')), date: (j.releasedDate || '').slice(0, 10) }));
+      url = `https://careers.smartrecruiters.com/${slug}`;
+    }
+    rows = rows.filter(x => okTitle(x.title));
+    if (!rows.length) return null;
+    const newest = rows.map(x => x.date).filter(Boolean).sort().pop();
+    return { board: provider, slug, url, total: Math.max(rows.length, wdTotal), depts: tally(rows.map(x => x.dept), 6), locs: tally(rows.map(x => x.loc.split(/[;|]/)[0]), 5), titles: rows.slice(0, 120), newest, fetched_at, how: trusted ? "linked from the company's own pages" : 'the board name matches the company name' };
+  } catch { return null; }
+}
+const COUNTRY_WORDS: Record<string, RegExp> = { 'united states': /\b(usa|united states|us|remote)\b|, [A-Z]{2}\b/i, 'united kingdom': /\b(uk|united kingdom|london|england|manchester|edinburgh)\b/i, india: /\b(india|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|delhi|gurugram|gurgaon|noida)\b/i, singapore: /\bsingapore\b/i, indonesia: /\b(indonesia|jakarta)\b/i, france: /\b(france|paris)\b/i, 'united arab emirates': /\b(uae|united arab emirates|dubai|abu dhabi)\b/i, germany: /\b(germany|berlin|munich)\b/i };
+export function boardInCountry(j: JobsRead, country: string): boolean {
+  const re = COUNTRY_WORDS[country.toLowerCase()] || new RegExp('\\b' + country.replace(/[^a-z ]/gi, '') + '\\b', 'i');
+  const n = j.titles.filter(t => re.test(t.loc)).length;
+  return n >= Math.max(1, Math.ceil(j.titles.length * 0.3));
+}
+export function startJobs(name: string, domain: string, deadline: Deadline): Promise<(JobsRead | null)[]> {
+  const brand = brandOf(name);
+  const slugs = [...new Set([compact(brand), domain ? domain.split('.')[0] : ''].filter(x => x && x.length >= 3))].slice(0, 2);
+  if (!brand || !slugs.length) return Promise.resolve([]);
+  return Promise.all(slugs.flatMap(sl => ['greenhouse', 'workable', 'smartrecruiters'].map(p => oneBoard(p, sl, brand, false, deadline))));
+}
+export async function finishJobs(name: string, links: string[], guessed: Promise<(JobsRead | null)[]>, deadline: Deadline, country = ''): Promise<{ status: SourceStatus; jobs?: JobsRead }> {
+  const fetched_at = nowIso();
+  const base = { id: 'jobs' as const, name: SOURCE_NAMES.jobs, fetched_at };
+  const brand = brandOf(name);
+  const linked = await Promise.all(links.slice(0, 3).map(l => { const [p, s] = l.split(':'); return oneBoard(p, s, brand, true, deadline); }));
+  // a board found by name only is kept when its roles sit in the company's own country; with no known country, only a
+  // board whose name has two or more words matching the company (for example "Thought Machine") is kept
+  const g = (await guessed).filter(j => j && (country ? boardInCountry(j, country) : normStrict(brand).split(' ').length >= 2));
+  const best = [...linked, ...g].filter(Boolean).sort((a, b) => (b as JobsRead).total - (a as JobsRead).total)[0] as JobsRead | undefined;
+  const pick = (linked.find(Boolean) as JobsRead | undefined) || best;
+  if (!pick) return { status: { ...base, state: 'not_found', detail: links.length ? `the job board linked from its pages (${links.join(', ')}) returned no open roles` : 'no public job board found under the company name (Greenhouse, Lever, Ashby, Workable, SmartRecruiters checked)' } };
+  return { status: { ...base, state: 'found', detail: `${pick.total} open role${pick.total === 1 ? '' : 's'} on its ${pick.board} board (${pick.how})`, url: pick.url }, jobs: pick };
+}
+export async function readGithub(name: string, domain: string, links: string[], deadline: Deadline): Promise<{ status: SourceStatus; gh?: GithubRead }> {
+  const fetched_at = nowIso();
+  const base = { id: 'github' as const, name: SOURCE_NAMES.github, fetched_at };
+  const tries: [string, boolean][] = [...links.map(l => [l, true] as [string, boolean]), ...[domain ? domain.split('.')[0] : '', compact(brandOf(name))].filter(x => x && x.length >= 3).map(x => [x, false] as [string, boolean])];
+  const seen = new Set<string>();
+  try {
+    for (const [org, trusted] of tries) {
+      if (seen.has(org) || deadline.left() < 1500) continue;
+      seen.add(org);
+      const o = await getJson<{ login?: string; name?: string; blog?: string; public_repos?: number; html_url?: string; type?: string }>(`https://api.github.com/orgs/${encodeURIComponent(org)}`, deadline, UA, 3000);
+      if (o.status === 403 || o.status === 429) return { status: { ...base, state: 'unavailable', detail: 'GitHub rate limit reached for unauthenticated requests' } };
+      if (!o.json?.login) continue;
+      const blog = normaliseDomain(String(o.json.blog || ''));
+      const blogOk = Boolean(domain && blog && (blog === domain || blog.endsWith('.' + domain) || domain.endsWith('.' + blog)));
+      // a link on the company's pages can point at someone else's library, so a linked organisation also needs its website or its name to match
+      if (!blogOk && !(trusted && nameMatches(String((o.json as { name?: string }).name || o.json.login), brandOf(name)))) continue;
+      const r = await getJson<{ name: string; pushed_at?: string; language?: string | null; fork?: boolean; archived?: boolean }[]>(`https://api.github.com/orgs/${encodeURIComponent(org)}/repos?sort=pushed&per_page=30`, deadline, UA, 3000);
+      const repos = (Array.isArray(r.json) ? r.json : []).filter(x => !x.fork && !x.archived);
+      const cut = Date.now() - 30 * 86400000;
+      const gh: GithubRead = { org: o.json.login, url: o.json.html_url || `https://github.com/${org}`, repos: o.json.public_repos || 0, pushed30: repos.filter(x => Date.parse(x.pushed_at || '') > cut).length, langs: tally(repos.map(x => x.language || ''), 4), recent: repos.slice(0, 5).map(x => ({ name: cleanText(x.name), pushed: (x.pushed_at || '').slice(0, 10), lang: x.language || '' })), fetched_at, how: blogOk ? 'its profile lists the company website' : "linked from the company's own pages, and its name matches" };
+      return { status: { ...base, state: 'found', detail: `organisation ${gh.org} (${gh.how}); ${gh.repos} public repositories, ${gh.pushed30} of the 30 most recent pushed in the last 30 days`, url: gh.url }, gh };
+    }
+    return { status: { ...base, state: 'not_found', detail: 'no GitHub organisation tied to the company (linked from its pages, or listing its website)' } };
+  } catch (e) { return { status: { ...base, state: 'unavailable', detail: reason(e) } }; }
+}
+const FR_BAND: Record<string, string> = { '00': '0 employees', '01': '1 to 2', '02': '3 to 5', '03': '6 to 9', '11': '10 to 19', '12': '20 to 49', '21': '50 to 99', '22': '100 to 199', '31': '200 to 249', '32': '250 to 499', '41': '500 to 999', '42': '1,000 to 1,999', '51': '2,000 to 4,999', '52': '5,000 to 9,999', '53': '10,000 or more' };
+const FR_NAF: Record<string, string> = { '58.29C': 'applications software publishing', '58.29A': 'systems software publishing', '62.01Z': 'computer programming', '62.02A': 'IT consulting', '63.11Z': 'data processing and hosting', '70.10Z': 'head office activities', '64.20Z': 'holding company', '70.22Z': 'business consulting' };
+export async function readFrance(name: string, city: string, deadline: Deadline): Promise<{ status: SourceStatus; facts: Fact[] }> {
+  const fetched_at = nowIso();
+  const base = { id: 'register' as const, name: SOURCE_NAMES.register, fetched_at };
+  const brand = brandOf(name);
+  try {
+    const r = await getJson<{ results?: { siren: string; nom_complet?: string; nom_raison_sociale?: string; sigle?: string; date_creation?: string; tranche_effectif_salarie?: string; annee_tranche_effectif_salarie?: string; activite_principale?: string; categorie_entreprise?: string; etat_administratif?: string; siege?: { libelle_commune?: string }; finances?: Record<string, { ca?: number; resultat_net?: number }> }[] }>(`https://recherche-entreprises.api.gouv.fr/search?q=${encodeURIComponent(brand)}&per_page=10`, deadline, UA, 3500);
+    const rows = (r.json?.results || []).filter(x => x.etat_administratif !== 'C' && [x.nom_raison_sociale, x.sigle, x.nom_complet].some(n => n && normStrict(n.replace(/\([^)]*\)/g, ' ')) === normStrict(brand)));
+    const cityOk = (x: typeof rows[0]) => !city || plain(x.siege?.libelle_commune || '').startsWith(plain(city).slice(0, 5));
+    const pool = rows.filter(cityOk);
+    if (pool.length !== 1) return { status: { ...base, state: 'not_found', detail: pool.length ? `${pool.length} French companies are named ${brand}; none is used without a tie` : `no French company named exactly ${brand}${city ? ' in ' + city : ''}` }, facts: [] };
+    const x = pool[0];
+    const url = `https://annuaire-entreprises.data.gouv.fr/entreprise/${x.siren}`;
+    const facts: Fact[] = [];
+    const add = (field: string, value: string, as_of?: string) => { if (value) facts.push({ field, value, source: 'register', source_name: SOURCE_NAMES.register, source_url: url, fetched_at, as_of }); };
+    add('French register entry', `${cleanText(x.nom_raison_sociale || x.nom_complet || brand)} (SIREN ${x.siren})${x.siege?.libelle_commune ? ', registered office ' + cleanText(x.siege.libelle_commune) : ''}`);
+    if (x.date_creation) add('Registered since', x.date_creation, x.date_creation);
+    if (x.tranche_effectif_salarie && FR_BAND[x.tranche_effectif_salarie]) add('Employees (register band)', `${FR_BAND[x.tranche_effectif_salarie]}${x.annee_tranche_effectif_salarie ? ' as of ' + x.annee_tranche_effectif_salarie : ''}`, x.annee_tranche_effectif_salarie);
+    if (x.activite_principale) add('Registered activity', `${x.activite_principale}${FR_NAF[x.activite_principale] ? ' (' + FR_NAF[x.activite_principale] + ')' : ''}`);
+    if (x.categorie_entreprise) add('Size category', x.categorie_entreprise);
+    const years = Object.keys(x.finances || {}).sort();
+    const y = years.pop();
+    if (y && x.finances?.[y]?.ca) add('Filed accounts', `revenue ${Math.round(Number(x.finances[y].ca)).toLocaleString('en-US')} EUR${x.finances[y].resultat_net !== undefined ? `, net result ${Math.round(Number(x.finances[y].resultat_net)).toLocaleString('en-US')} EUR` : ''} for ${y}`, y);
+    return { status: { ...base, state: 'found', detail: `SIREN ${x.siren} (exact name${city ? ' and registered office in ' + city : ''})`, url }, facts };
+  } catch (e) { return { status: { ...base, state: 'unavailable', detail: reason(e) }, facts: [] }; }
+}
+// a bare name with no domain: check the brand's own domain on common endings and read each home page title
+export interface Cand { label: string; desc: string; domain?: string; cik?: string; ticker?: string; qid?: string; exact: boolean; from: string }
+const PARKED = /\b(for sale|resources and information|spaceship|domain (is )?for sale|buy this domain|this domain (may be|is) for sale|parked (free|domain)|godaddy|sedo|dan\.com|hugedomains|afternic|namecheap parking|domain parking|coming soon)\b/i;
+export async function probeBrandDomains(name: string, deadline: Deadline): Promise<Cand[]> {
+  const brand = brandOf(name);
+  const c = compact(brand);
+  if (c.length < 3 || c.length > 30) return [];
+  const word = normStrict(brand).split(' ')[0];
+  const res = await Promise.all(['com', 'tech', 'io', 'ai', 'co', 'in'].map(async tld => {
+    const d = `${c}.${tld}`;
+    try {
+      const r = await getText(`https://${d}/`, { deadline, ms: 2500, maxBytes: 300_000 });
+      if (r.status !== 200) return null;
+      const fin = normaliseDomain(new URL(r.finalUrl).hostname);
+      const title = clip(cleanText((/<title[^>]*>([\s\S]*?)<\/title>/i.exec(r.text) || [])[1] || ''), 120);
+      const tag = /<meta[^>]+name=["']description["'][^>]*>/i.exec(r.text)?.[0] || '';
+      const desc = clip(cleanText((/content=["']([^"']*)["']/i.exec(tag) || [])[1] || ''), 160);
+      if (!title || PARKED.test(title + ' ' + desc + ' ' + r.text.slice(0, 4000)) || !new RegExp(`\\b${word.replace(/[^a-z0-9]/g, '')}`, 'i').test(title + ' ' + desc)) return null;
+      if (INSTRUCTION.test(title + desc) || namesPerson(title)) return null;
+      return { label: brand, desc: [title, desc].filter(Boolean).join(': '), domain: fin || d, exact: true, from: 'its own website' } as Cand;
+    } catch { return null; }
+  }));
+  const seen = new Set<string>();
+  return (res.filter(Boolean) as Cand[]).filter(x => { const k = x.domain || ''; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+// 8-K item text: what the filing actually says, so a merger is never described as "a new agreement"
+export function itemSummary(html: string, item: string): string {
+  const t = cleanText(html.replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' '));
+  const re = new RegExp('Item\\s*' + item.replace('.', '\\.') + '\\.?\\s*', 'gi');
+  let best = '';
+  for (const m of t.matchAll(re)) {
+    let rest = t.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 1800);
+    const titleEnd = rest.search(/\.\s+(?=[A-Z])/);
+    if (titleEnd >= 0 && titleEnd < 130) rest = rest.slice(titleEnd + 1).trim();
+    if (rest.length < 80 || /^Item\s/i.test(rest)) continue;
+    const sent = rest.split(/(?<=[a-z0-9)”"])\.\s+(?=[A-Z])/).slice(0, 2).join('. ');
+    if (sent.length > 60) { best = sent; break; }
+  }
+  if (!best) return '';
+  best = best.replace(/\s*\((?:the |each, a |collectively, the )?[“"][^”"]{1,40}[”"]\)/g, '').replace(/\s+/g, ' ').trim();
+  if (item === '5.02') {
+    const role = /(Chief [A-Z][a-z]+ Officer|Chief Executive Officer|President|General Counsel|Chief Accounting Officer|member of the Board|director)/.exec(best)?.[1] || 'an officer or director';
+    const what = /\b(resign|retire|depart|terminat|step(ped)? down|separat|not stand for re-election)\w*/i.test(best) ? 'a departure' : /\b(appoint|elect|named|hire)\w*/i.test(best) ? 'an appointment' : 'a change';
+    return `${what} (${role.replace(/^member of the Board$/, 'board member')})`;
+  }
+  if (namesPerson(best) || INSTRUCTION.test(best)) return '';
+  return clip(best, 420);
+}

@@ -15,6 +15,7 @@ const verticals_ts_1 = require("./verticals.js");
 const software_policy_ts_1 = require("./software-policy.js");
 const tool_evidence_ts_1 = require("./tool-evidence.js");
 const fact_body_ts_1 = require("./fact-body.js");
+const lookup_ts_1 = require("./lookup.js");
 // 4 Dec 2026 round 2: every text input is capped, so a pasted document cannot flood the answer.
 const MAX_INPUT_CHARS = 1500;
 function capDeep(v, hit) {
@@ -3554,7 +3555,7 @@ function executeDemoScriptBuilder(args) {
 // message when a required input is missing. Tool code above is unchanged.
 // =============================================================================
 exports.SERVER_NAME = 'revenue-enablement-mcp';
-exports.SERVER_VERSION = '1.4.0';
+exports.SERVER_VERSION = '1.5.0';
 const ISO_NAMES = { US: 'United States', IN: 'India', GB: 'United Kingdom', DE: 'Germany', FR: 'France', SG: 'Singapore', AE: 'United Arab Emirates', SA: 'Saudi Arabia', AU: 'Australia', CA: 'Canada', NL: 'Netherlands', IE: 'Ireland', ES: 'Spain', IT: 'Italy', SE: 'Sweden', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', VN: 'Vietnam', TH: 'Thailand', QA: 'Qatar', JP: 'Japan', CH: 'Switzerland', BE: 'Belgium', DK: 'Denmark', NO: 'Norway', FI: 'Finland', AT: 'Austria', PL: 'Poland', LU: 'Luxembourg' };
 function isoCountry(code) { return code ? ISO_NAMES[code.trim().toUpperCase()] : undefined; }
 // Every kept tool looks up one company at call time from free public sources (src/lookup.ts). No storage of inputs, no side effects.
@@ -3714,8 +3715,10 @@ for (const [toolName, spec] of Object.entries(tool_evidence_ts_1.LOOKUP_TOOLS)) 
     schema.required = [...new Set([...(schema.required ?? []), spec.nameKey])];
     // the description is replaced, not prefixed: the old text described an inputs only tool
     tool.description = tool_evidence_ts_1.LOOKUP_DESCRIPTIONS[toolName].trim();
+    if (toolName === 'discovery_question_bank')
+        props.num_questions = { type: 'number', minimum: 5, maximum: 20, description: 'How many questions to write, 5 to 20 (default 12). The answer always gives exactly this many: questions tied to looked up facts first, then questions on your product area. Format is a JSON number. For example, 12.' };
     if (toolName === 'email_sequence_generator')
-        props.num_emails = { type: 'number', minimum: 1, maximum: 7, description: 'How many emails to write, 1 to 7 (default 3). Each email opens on a different looked up fact; if fewer facts are found, fewer emails are written and the answer says why. Format is a JSON number. For example, 3.' };
+        props.num_emails = { type: 'number', minimum: 1, maximum: 7, description: 'How many emails to write, 1 to 7 (default 3). Emails open on different looked up facts first; if fewer facts are found, the rest are built on the role and labelled so. Always writes exactly this many emails are written and the answer says why. Format is a JSON number. For example, 3.' };
 }
 function createServer() {
     const server = new index_js_1.Server({ name: exports.SERVER_NAME, version: exports.SERVER_VERSION }, { capabilities: { tools: {} }, instructions: tool_evidence_ts_1.SERVER_INSTRUCTIONS });
@@ -3750,7 +3753,7 @@ function createServer() {
         // 4 Dec 2026 uniqueness rebuild: the company lookup runs before the tool, on every call of a kept tool.
         const looked = await (0, tool_evidence_ts_1.lookupFor)(name, (typed ?? {}));
         // Round 2: with lookups on, the answer is built from the facts themselves (src/fact-body.ts), not a template.
-        if (looked && !globalThis.HELIX_LOOKUP_OFF) {
+        if (looked && !(0, lookup_ts_1.lookupsOff)()) {
             const spec = tool_evidence_ts_1.LOOKUP_TOOLS[name];
             const t = (typed ?? {});
             const named = looked.r.sources.some((x) => x.state !== 'skipped');
@@ -3758,9 +3761,7 @@ function createServer() {
             try {
                 const ans = !named && !(name === 'deal_strategy_coach' && competitorFound)
                     ? (0, fact_body_ts_1.askForCompany)(name, spec.nameKey, spec.domainKey, String(t[spec.nameKey] ?? ''), looked.r)
-                    : named && looked.r.ambiguous
-                        ? (0, fact_body_ts_1.askWhichOne)(looked.label, spec.domainKey, looked.r)
-                        : (0, fact_body_ts_1.factAnswer)(name, t, looked.r, looked.label, looked.r2, looked.label2);
+                    : (0, fact_body_ts_1.factAnswer)(name, t, looked.r, looked.label, looked.r2, looked.label2);
                 return { content: [{ type: 'text', text: capNote + (inputEvidence.notice ? inputEvidence.notice + '\n\n' : '') + ans.text }], _meta: ans.meta };
             }
             catch (error) {

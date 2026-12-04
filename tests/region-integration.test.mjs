@@ -38,6 +38,11 @@ for(const c of baseline.cases.filter(c=>!(revenue&&c.tool==='roi_business_case_b
   assert.ok(!result.isError);
   const text=result.content[0].text;
   assert.ok(text.endsWith(NO_REGION_SUFFIX));
+  if(c.tool==='discovery_question_bank'){
+   assert.equal(result._meta?.helixResults?.text,text);
+   delete result._meta.helixResults;
+   if(Object.keys(result._meta).length===0)delete result._meta;
+  }
   result.content[0].text=text.slice(0,-NO_REGION_SUFFIX.length);
   for(const k of ['structuredContent','_meta'])if(result[k]){const strip=v=>typeof v==='string'?(v.endsWith(NO_REGION_SUFFIX)?v.slice(0,-NO_REGION_SUFFIX.length):v):Array.isArray(v)?v.map(strip):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[k,strip(x)])):v;result[k]=strip(result[k]);}
   assert.deepEqual(result,priced(c.tool,c.result));

@@ -17,6 +17,8 @@ const roi_scope_ts_1 = require("./roi-scope.js");
 const build_profile_ts_1 = require("./build-profile.js");
 const reserve_tools_ts_1 = require("./reserve-tools.js");
 const widget_layer_ts_1 = require("./widget-layer.js");
+const helix_results_ts_1 = require("./helix-results.js");
+const widget_origin_ts_1 = require("./widget-origin.js");
 const wave2_checkers_ts_1 = require("./wave2-checkers.js");
 const text_signals_ts_1 = require("./text-signals.js");
 const decision_limits_ts_1 = require("./decision-limits.js");
@@ -3731,6 +3733,7 @@ function createServer() {
             };
         }
     });
+    (0, helix_results_ts_1.attachHelixResults)(server, build_profile_ts_1.BUILD_PROFILE.domainEnabled ? widget_origin_ts_1.WIDGET_ORIGIN : undefined);
     return server;
 }
 // Start server

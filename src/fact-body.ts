@@ -65,6 +65,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
   const items = [
     ...r.news.map(n => ({ title: n.title, date: n.date, url: n.url, from: 'its own news feed' })),
     ...r.pages.flatMap(p => p.dated_items.map(d => ({ title: d.text, date: /^\d{4}-\d\d-\d\d$/.test(d.date) ? d.date : '', url: p.url, from: p.kind === 'investors' ? 'its own investor relations page' : 'its own newsroom page' }))),
+    ...(r.exchange?.items || []).map(x => ({ title: x.title, date: x.date, url: r.exchange!.url, from: `its ${r.exchange!.name} announcements` })),
   ].filter(x => x.date && ageOf(x.date) <= 365 && ageOf(x.date) >= -1 && latinOk(x.title)).sort((a, b) => b.date.localeCompare(a.date));
   const seen = new Set<string>();
   for (const it of items) {
@@ -72,14 +73,14 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     if (seen.has(key)) continue;
     seen.add(key);
     const kind = (NEWS_KINDS.find(([, re]) => re.test(it.title))?.[0] || 'news') as Kind;
-    add({ kind, text: `${it.from === 'its own news feed' ? `${L}'s news feed` : it.from === 'its own investor relations page' ? `${L}'s investor relations page` : `${L}'s newsroom page`} lists "${q(it.title)}", dated ${it.date}`, short: `"${q(headline(it.title, kind))}"`, date: it.date, when: `announced ${it.date}`, cite: link(it.url), age: ageOf(it.date) });
+    add({ kind, text: `${it.from === 'its own news feed' ? `${L}'s news feed` : it.from === 'its own investor relations page' ? `${L}'s investor relations page` : it.from.endsWith(' announcements') ? `${L}'s market announcements on the ${r.exchange?.name}` : `${L}'s newsroom page`} lists "${q(it.title)}", dated ${it.date}`, short: `"${q(headline(it.title, kind))}"`, date: it.date, when: `announced ${it.date}`, cite: link(it.url), age: ageOf(it.date) });
     if (seen.size >= 5) break;
   }
   // 1a. round 6: the owner after a take-private, from the merger 8-K filed around the end of the SEC registration
   const secOwner = r.facts.find(x => x.field === 'Owner after deregistration');
   if (secOwner) {
     const qt = r.facts.find(x => x.field === 'Owner after deregistration, filing text');
-    add({ kind: 'parent', text: `After its SEC registration ended, the merger 8-K filed ${secOwner.as_of} names the owner as ${q(secOwner.value)}${qt ? `: "${q(qt.value)}"` : ''}`, short: q(secOwner.value), date: secOwner.as_of || '', when: `8-K filed ${secOwner.as_of}`, cite: link(secOwner.source_url), age: ageOf(secOwner.as_of || '') });
+    add({ kind: 'parent', text: `After its SEC registration ended, the merger 8-K filed ${secOwner.as_of} names the owner as ${q(secOwner.value.replace(/\.$/, ''))}${qt ? `: "${q(qt.value)}"` : ''}`, short: q(secOwner.value.replace(/\.$/, '')), extra: /\b(funds? (?:managed|advised|sponsored) by|affiliates? of|affiliated with|controlled by|entity formed by)\b/i.test(qt?.value || '') ? 'sponsor' : undefined, date: secOwner.as_of || '', when: `8-K filed ${secOwner.as_of}`, cite: link(secOwner.source_url), age: ageOf(secOwner.as_of || '') });
   }
   // 1b. ownership the company states itself (home, about and news pages, and its own news titles). Round 5: the company
   // must be the one owned (never the buyer of another company), and when more than one owner is named the newest wins.
@@ -147,7 +148,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
       if (fy) add({ kind: 'fye', text: `The fiscal year ends ${q(f.value)}; the next year end is ${fy.date}, ${fy.days} days from today`, short: `the ${fy.date} year end`, date: dayOf(f.fetched_at), when: 'SEC EDGAR company record', cite: c, age: 0, val: fy.days, extra: fy.date });
     } else if (f.field === 'SEC registrant') add({ kind: staleSec ? 'register' : 'sec_reg', text: `US SEC registrant${staleSec ? ' (an inactive record)' : ''}: ${q(f.value)}`, short: 'its SEC filings', date: dayOf(f.fetched_at), when: 'SEC EDGAR company record', cite: c, age: 0 });
     else if (f.field === 'SEC private offerings') add({ kind: 'sec_reg', text: `SEC EDGAR shows it ${q(f.value)}`, short: 'its Form D notices', date: f.as_of || '', when: 'SEC EDGAR', cite: c, age: ageOf(f.as_of || '') });
-    else if (f.field === 'SEC filing activity') add({ kind: 'stale', text: `SEC EDGAR shows the ${q(f.value)}`, short: 'no recent SEC filings', date: f.as_of || '', when: 'SEC EDGAR', cite: c, age: ageOf(f.as_of || '') });
+    else if (f.field === 'SEC filing activity') add({ extra: r.facts.some(x => x.field === 'Owner after deregistration') ? 'owner-known' : undefined, kind: 'stale', text: `SEC EDGAR shows the ${q(f.value)}`, short: 'no recent SEC filings', date: f.as_of || '', when: 'SEC EDGAR', cite: c, age: ageOf(f.as_of || '') });
   }
   const ITEM_KIND: Record<string, Kind> = { '5.02': 'f_leader', '2.05': 'f_restructure', '2.01': 'f_acq', '1.01': 'f_agreement', '1.02': 'f_agreement', '1.05': 'f_cyber', '2.02': 'f_results', '8.01': 'f_other' };
   let n8 = 0;
@@ -172,7 +173,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     else if (kind === 'f_credit') { const amt = /\$([\d.,]+\s?(?:billion|million))/.exec(sm)?.[1]; short = `${amt ? `a $${amt} ` : 'a new '}credit facility (${f.date})`; }
     else if (kind === 'f_buyback') { const amt = /\$([\d.,]+\s?(?:billion|million))/.exec(sm)?.[1]; short = `a share repurchase authorisation${amt ? ` of up to $${amt}` : ''} (${f.date})`; }
     else if (kind === 'f_leader' && sm) short = `the 8-K of ${f.date} reporting ${sm}`;
-    const body = sm ? (i === '5.02' ? `reports ${sm}` : `says: "${q(sm)}"`) : `reports item ${i}, ${SEC_8K_ITEMS[i]}`;
+    const body = sm ? (i === '5.02' ? `reports ${sm}` : `says: "${q(sm)}"`) : i === '2.02' ? 'announces its results' : `reports item ${i}, ${SEC_8K_ITEMS[i]}`;
     add({ kind, text: `An 8-K filed on ${f.date} (item ${i}, ${SEC_8K_ITEMS[i]}) ${body}`, short, date: f.date, when: `8-K filed ${f.date}`, cite: link(f.url), age: ageOf(f.date), extra: sm });
   }
   // public job board, GitHub and national register (round 3)
@@ -203,7 +204,7 @@ export function buildFacts(r: LookupResult, label: string): F[] {
     else if (f.field === 'Founded') add({ ...base, kind: 'founded', text: `Founded: ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Parent') && !out.some(o => o.kind === 'parent')) add({ ...base, kind: 'parent', text: `Parent organisation: ${q(f.value)}`, short: q(f.value) });
     else if (f.field.startsWith('Subsidiaries')) add({ ...base, kind: 'subsidiaries', text: `Units listed as subsidiaries: ${q(f.value)}`, short: q(f.value.replace(/^\d+\+?: /, '').split(', ').slice(0, 3).join(', ')), extra: f.value.replace(/^\d+\+?: /, '') });
-    else if (f.field.startsWith('Stock exchange') && !out.some(o => o.kind === 'stale')) add({ ...base, kind: 'listing', text: /\botc\b|over.the.counter|pink sheets/i.test(f.value) ? `Quoted over the counter on ${q(f.value)} (usually a secondary quotation; check the primary listing)` : `Listed on ${q(f.value)}`, short: q(f.value) });
+    else if (f.field.startsWith('Stock exchange') && !out.some(o => o.kind === 'stale')) { const parts = f.value.split(/,\s(?=[A-Z])/); const otc = parts.filter(x => /\botc\b|over.the.counter|pink sheets/i.test(x)); const main = parts.filter(x => !otc.includes(x)); add({ ...base, kind: 'listing', text: main.length ? `Listed on ${q(main.join(', '))}${otc.length ? `; also quoted over the counter on ${q(otc.join(', '))}, a secondary quotation` : ''}` : `Quoted over the counter on ${q(f.value)} (usually a secondary quotation; check the primary listing)`, short: q((main.length ? main : parts).join(', ')) }); }
     else if (f.field.startsWith('Employees')) add({ ...base, kind: 'employees', text: `Employees: ${q(f.value)}${base.age > 730 ? ' (more than two years old, so it may be out of date)' : ''}`, short: `${q(f.value.split(' as of')[0])} employees`, val: parseMoney(f.value.split(' as of')[0]) ?? undefined });
     else if (f.field.startsWith('Revenue')) add({ ...base, kind: 'wd_revenue', text: `Reported revenue: ${q(f.value)}${base.age > 730 ? ' (more than two years old, so it may be out of date)' : ''}`, short: q(f.value) });
   }
@@ -324,8 +325,9 @@ export function readFact(f: F, c: Ctx): Read | null {
     case 'github': return ['devex', 'security', 'ai_platform'].includes(P.id) ? base(4, 'engineering activity', f.text.replace(/^Its /, `${L}'s `), `active public repositories show an engineering culture that will judge ${P.nounA || P.noun} on technical merit`, 'Bring an engineer to the first technical meeting.', 'How many internal services and repositories sit behind the public ones, and who owns each?', 'your public repositories suggest engineers will judge this on technical merit', `engineering at ${L}`, 'Identify pain') : null;
     case 'certs': return ['grc', 'security', 'fraud', 'ccqa', 'support_ai'].includes(P.id) ? base(4, 'named certifications', `its pages name ${f.short}`, "the buyer's security team will test vendors against the same controls", `Send evidence mapped to ${f.short} before the security review asks.`, `Your pages name ${f.short}. Which of these will your security team test a vendor against?`, `you already hold ${f.short}, so I will keep the security part short: we map to those controls`, 'security review', 'Decision criteria') : null;
     case 'listing': case 'quarterly': case 'sec_reg': return P.id === 'devex' || topicAny ? base(f.kind === 'quarterly' ? 3 : 5, 'public company', f.kind === 'quarterly' ? `the 10-Q filed ${dt}` : f.text, P.listed, 'Find out who owns the audit or disclosure obligation that touches your area.', `As a public company, which of your ${P.area} controls does the auditor test, and who owns that evidence?`, low(P.listed), 'public company controls', 'Decision criteria') : null;
+    case 'parent': if (f.extra === 'sponsor') return base(8, 'taken private', f.text, 'after a take-private the new owner usually sets tighter spending rules and approval limits, so the decision may sit higher than before', 'Ask early who approves new spend since the take-private, and above what amount.', `Since the take-private by ${f.short}, who approves a purchase like this, and above what amount?`, `since the take-private by ${f.short}, approval limits may have changed`, 'the new owner and this decision', 'Economic buyer', 'The new owner may be cutting vendors; ask what the spend rules are before pricing.');
     case 'parent': return base(8, 'owned by a parent', f.text.replace(/^Its /, `${L}'s `), 'a company owned by another usually follows the parent\'s vendor list, security review and signing limits, so the decision may sit with the parent', 'Ask early whether the parent has a preferred vendor or a group contract, and who signs above what amount.', `You are part of ${f.short}. Does a purchase like this follow the parent\'s vendor list or approval limits?`, `as part of ${f.short}, you may already have group standards for this`, 'the group and this decision', 'Economic buyer', 'The parent may have a group contract with a competitor; ask before pricing.');
-    case 'stale': return base(5, 'ownership change', f.text, 'ownership may have changed (for example taken private), so approvals may sit with a new owner', 'Confirm who approves spend now.', 'Who owns the company now, and does that owner approve purchases like this?', '', 'ownership', 'Economic buyer');
+    case 'stale': return f.extra === 'owner-known' ? null : base(5, 'ownership change', f.text, 'ownership may have changed (for example taken private), so approvals may sit with a new owner', 'Confirm who approves spend now.', 'Who owns the company now, and does that owner approve purchases like this?', '', 'ownership', 'Economic buyer');
     case 'expansion': return base(8, 'expansion', `${f.short} (${dt})`, P.expansion, `Tie ${P.nounA || P.noun} to the new market's first year needs.`, `You announced ${f.short} on ${dt}. What does the new market need that your current setup does not cover?`, P.expansion, 'the new market', 'Identify pain');
     case 'launch': return base(7, 'new launch', `${f.short} (${dt})`, P.launch, `Connect ${P.nounA || P.noun} to the launch and the team that owns it.`, `You announced ${f.short} on ${dt}. What has to go right in the next two quarters for it to succeed?`, P.launch, 'the launch', 'Identify pain');
     case 'partnership': return base(6, 'partnership', `${f.short} (${dt})`, P.partner, 'Ask what the partnership needs from their team that it cannot do today.', `You announced ${f.short} on ${dt}. What does it need from your team that you cannot do today?`, P.partner, 'the partnership', 'Identify pain');
@@ -393,7 +395,9 @@ const INTERNAL = /\b(the board names no team|buying function|not a need for what
 // round 6: an email or call opens with a sentence, never a field label or a raw fact line
 const openLine = (x: Read, L: string): string => {
   const f = x.f, k = f.kind;
-  if (k === 'parent') return `I understand ${L} is part of ${f.short}.`;
+  if (k === 'parent') return f.extra === 'sponsor' ? `I understand ${L} was taken private by ${f.short}${f.date ? ` (${f.date.slice(0, 4)})` : ''}.` : `I understand ${L} is part of ${f.short}.`;
+  if (k === 'revenue') return `I read ${L}'s latest annual report: ${f.short}.`;
+  if (k === 'opinc') return `I read ${L}'s latest annual report, which shows ${f.short}.`;
   if (k === 'stale') return `I read that ${L}'s SEC registration has ended${f.date ? ` (${f.date})` : ''}.`;
   if (k === 'listing') return `I understand ${L} is listed on ${f.short}.`;
   if (k === 'sec_reg') return `I read ${L}'s SEC filings.`;
@@ -466,6 +470,9 @@ const closeFor = (given: string): { close: string; note: string } => {
   const now = new Date(), today0 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
   if (g < today0) { const c = iso(nw + 21 * DAY); return { close: c, note: `The close date given, ${given}, is already in the past. This plan cannot meet it: agree a new date with the buyer first. The steps below assume ${c}.` }; }
   if (g < nw + 6 * DAY) { const c = iso(nw + 14 * DAY); return { close: c, note: `The close date given, ${given}, leaves under a week, too little for security review, legal and procurement in sequence. This plan cannot meet it unless those steps are already done; the steps below assume ${c}.` }; }
+  // round 6: a weekend close date is named as such, and the steps aim at the working day before it
+  const wd = new Date(g).getUTCDay();
+  if (wd === 0 || wd === 6) { const c = new Date(g - (wd === 6 ? 1 : 2) * DAY).toISOString().slice(0, 10); return { close: c, note: `The close date given, ${given}, is a ${wd === 6 ? 'Saturday' : 'Sunday'}; the steps below aim at the working day before it, Friday ${c}.` }; }
   return { close: given, note: '' };
 };
 const quarterEnd = () => { const d = new Date(); const m = Math.floor(d.getUTCMonth() / 3) * 3 + 3; return new Date(Date.UTC(d.getUTCFullYear(), m, 0)).toISOString().slice(0, 10); };

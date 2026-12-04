@@ -20,6 +20,7 @@ export interface LookupResult {
   pages: PageRead[];
   news: NewsItem[];
   filings: { form: string; date: string; items: string; url: string; summary?: string; summaryItem?: string }[];
+  exchange?: { name: string; url: string; items: { date: string; title: string }[] };
   country?: string;
   industry?: string;
   candidates: string[];
@@ -405,7 +406,8 @@ async function readWebsite(domain: string, kinds: string[], deadline: Deadline):
     let u: URL;
     try { u = new URL(decode(h), home.finalUrl); } catch { continue; }
     if (!/^https?:$/.test(u.protocol) || !sameSite(u.host, domain) || BAD_PATH.test(u.pathname)) continue;
-    for (const [kind, re] of PAGE_KINDS) if (!found[kind] && re.test(u.pathname) && u.pathname.split('/').filter(Boolean).length <= 3) found[kind] = u.origin + u.pathname;
+    const depth = (p: string) => p.split('/').filter(Boolean).length;
+    for (const [kind, re] of PAGE_KINDS) if (re.test(u.pathname) && depth(u.pathname) <= 3 && (!found[kind] || depth(u.pathname) < depth(new URL(found[kind]).pathname))) found[kind] = u.origin + u.pathname;
     if (!found.investors && /^(investors?|ir|investorrelations)\./i.test(u.host)) found.investors = u.origin + u.pathname;
   }
   const wanted = kinds.slice(0, 4);
@@ -911,6 +913,8 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   const links = [...new Set(site.pages.flatMap(p => p.boards || []))];
   const ghLinks = [...new Set(site.pages.flatMap(p => p.gh || []))];
   const france = /^france$/i.test(wd.country || '') || /\.fr$/.test(domain);
+  const asxTick = (() => { const v = wd.facts.find(f => f.field.startsWith('Stock exchange'))?.value || ''; const m = /Australian Securities Exchange \(([A-Z0-9]{2,6})\)/.exec(v); if (m) return m[1]; const l = site.pages.flatMap(p => p.listing || []).find(x => /^(ASX|Australian Securities Exchange)$/.test(x.exchange) && x.ticker); return l?.ticker || ''; })();
+  const asxP = asxTick && !req.nested ? readAsx(asxTick, deadline).catch(() => null) : Promise.resolve(null);
   const [gleif, sec, jobs, gh, fr] = await Promise.all([
     gleifP ?? Promise.resolve({ status: { id: 'gleif' as const, name: SOURCE_NAMES.gleif, state: 'skipped' as const, detail: 'no company name to search', fetched_at: nowIso() }, facts: [] as Fact[] }),
     secP ?? Promise.resolve(null),
@@ -928,7 +932,8 @@ export async function companyLookup(req: LookupRequest): Promise<LookupResult> {
   if (fr2) sources.push(fr2.status);
   const news: NewsItem[] = [...((site as { news?: NewsItem[] }).news || [])].sort((a, b) => b.date.localeCompare(a.date));
   const facts: Fact[] = [...wd.facts, ...gleif.facts, ...(sec?.facts || []), ...(fr2?.facts || [])];
-  let result: LookupResult = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: [...wd.candidates, ...(sec?.candidates || [])], dropped_blocks: site.pages.reduce((n, p) => n + (p.dropped || 0), 0), jobs: jobs?.jobs, github: gh?.gh };
+  const exchange = (await asxP) || undefined;
+  let result: LookupResult = { query: { name, domain }, started_at, sources, facts, pages: site.pages, news, exchange, filings: sec?.filings || [], country: wd.country, industry: wd.industry, candidates: [...wd.candidates, ...(sec?.candidates || [])], dropped_blocks: site.pages.reduce((n, p) => n + (p.dropped || 0), 0), jobs: jobs?.jobs, github: gh?.gh };
   if (sec?.assumed) result.assumed = sec.assumed;
   // Round 3: a bare name that could be more than one company. The tool states which one it assumed, answers for it,
   // and gives short facts for up to two others, each kept apart. It never merges facts across candidates.
@@ -1195,6 +1200,17 @@ export async function probeBrandDomains(name: string, deadline: Deadline): Promi
   }));
   const seen = new Set<string>();
   return (res.filter(Boolean) as Cand[]).filter(x => { const k = x.domain || ''; if (seen.has(k)) return false; seen.add(k); return true; });
+}
+// round 6: market announcements from the Australian Securities Exchange (keyless public JSON), for ASX listed companies;
+// routine notices (buy-backs, Appendix forms, director interests, quotations, halts) are left out
+const ASX_ROUTINE = /buy-back|appendix|director'?s'? interest|cleansing|unquoted|application for quotation|quotation of securities|substantial holder|proposed issue of securities|cessation of securities|trading halt|pause in trading|reinstatement|dividend\/distribution|change of address|issue of securities|notification of/i;
+export async function readAsx(ticker: string, deadline: Deadline): Promise<LookupResult['exchange'] | null> {
+  const t = ticker.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!t || t.length > 6) return null;
+  const url = `https://asx.api.markitdigital.com/asx-research/1.0/companies/${t}/announcements`;
+  const r = await getJson<{ data?: { items?: { date?: string; headline?: string; announcementType?: string }[] } }>(url, deadline, undefined, 3000).catch(() => ({ status: 0, json: null }));
+  const items = (r.json?.data?.items || []).filter(x => x.date && x.headline && !ASX_ROUTINE.test(x.headline) && !namesPerson(x.headline) && !INSTRUCTION.test(x.headline)).map(x => ({ date: String(x.date).slice(0, 10), title: clip(cleanText(String(x.headline)), 160) })).filter(x => /^\d{4}-\d\d-\d\d$/.test(x.date) && Date.now() - Date.parse(x.date) < 365 * 86400000).slice(0, 5);
+  return items.length ? { name: 'ASX', url, items } : null;
 }
 // round 6: newer SEC registrations under the same core name (EDGAR's keyless company search)
 const CORE_DROP = /\b(inc|incorporated|corp|corporation|co|company|holdings?|group|ltd|limited|plc|llc|lp|l p|sa|nv|ag|se|the|intermediate|topco|holdco)\b/g;
